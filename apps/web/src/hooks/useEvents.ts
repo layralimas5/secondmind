@@ -1,0 +1,52 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { endOfDay } from "date-fns";
+import type { CalendarEvent, GoogleAuthStatus } from "@secondmind/shared";
+import { supabase } from "@/lib/supabase";
+import { apiFetch } from "@/lib/api";
+
+/** Eventos entre agora e os próximos N dias (a partir do cache local). */
+export function useUpcomingEvents(days = 7) {
+  return useQuery({
+    queryKey: ["events", "upcoming", days],
+    queryFn: async (): Promise<CalendarEvent[]> => {
+      const now = new Date();
+      const until = endOfDay(new Date(now.getTime() + days * 86400000));
+      const { data, error } = await supabase
+        .from("calendar_events")
+        .select("*")
+        .gte("starts_at", now.toISOString())
+        .lte("starts_at", until.toISOString())
+        .order("starts_at", { ascending: true });
+      if (error) throw error;
+      return data as CalendarEvent[];
+    },
+  });
+}
+
+export function useGoogleStatus() {
+  return useQuery({
+    queryKey: ["google", "status"],
+    queryFn: () => apiFetch<GoogleAuthStatus>("/auth/google/status"),
+    retry: false,
+  });
+}
+
+export function useSyncCalendar() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<{ synced: number; last_synced_at: string }>("/calendar/sync", {
+        method: "POST",
+      }),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["events"] });
+      qc.invalidateQueries({ queryKey: ["google", "status"] });
+    },
+  });
+}
+
+/** Pede a URL de consentimento e redireciona o navegador para o Google. */
+export async function startGoogleConnect(): Promise<void> {
+  const { url } = await apiFetch<{ url: string }>("/auth/google/start");
+  window.location.href = url;
+}
