@@ -38,3 +38,33 @@ export const GoogleAuthStatusSchema = z.object({
   last_synced_at: z.string().datetime({ offset: true }).nullable(),
 });
 export type GoogleAuthStatus = z.infer<typeof GoogleAuthStatusSchema>;
+
+/** Payload para criar um evento (é enviado ao Google e espelhado localmente). */
+export const CreateCalendarEventSchema = z
+  .object({
+    title: z.string().min(1).max(500),
+    description: z.string().max(5000).nullable().optional(),
+    location: z.string().max(500).nullable().optional(),
+    starts_at: z.string().datetime({ offset: true }),
+    ends_at: z.string().datetime({ offset: true }),
+    all_day: z.boolean().optional().default(false),
+  })
+  .refine((v) => new Date(v.ends_at) >= new Date(v.starts_at), {
+    message: "O fim deve ser depois do início.",
+    path: ["ends_at"],
+  });
+export type CreateCalendarEventInput = z.infer<
+  typeof CreateCalendarEventSchema
+>;
+
+export const UpdateCalendarEventSchema = z.object({
+  title: z.string().min(1).max(500).optional(),
+  description: z.string().max(5000).nullable().optional(),
+  location: z.string().max(500).nullable().optional(),
+  starts_at: z.string().datetime({ offset: true }).optional(),
+  ends_at: z.string().datetime({ offset: true }).optional(),
+  all_day: z.boolean().optional(),
+});
+export type UpdateCalendarEventInput = z.infer<
+  typeof UpdateCalendarEventSchema
+>;

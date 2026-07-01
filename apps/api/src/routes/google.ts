@@ -1,9 +1,45 @@
 import type { FastifyInstance } from "fastify";
-import { google } from "googleapis";
+import { google, type calendar_v3 } from "googleapis";
+import {
+  CreateCalendarEventSchema,
+  UpdateCalendarEventSchema,
+} from "@secondmind/shared";
 import { env, googleEnabled } from "../env.js";
 import { requireUser, signState, verifyState } from "../auth.js";
 import { supabaseAdmin } from "../supabase.js";
-import { buildConsentUrl, createOAuthClient } from "../google.js";
+import {
+  buildConsentUrl,
+  createOAuthClient,
+  getAuthedCalendar,
+} from "../google.js";
+
+/** Soma um dia a uma data YYYY-MM-DD (fim exclusivo do Google para all-day). */
+function addOneDay(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Converte nossos campos para o corpo de evento do Google (start/end). */
+function toGoogleTiming(
+  startsAt: string,
+  endsAt: string,
+  allDay: boolean,
+): Pick<calendar_v3.Schema$Event, "start" | "end"> {
+  if (allDay) {
+    const startDate = startsAt.slice(0, 10);
+    const endDate = endsAt.slice(0, 10);
+    const last = endDate >= startDate ? endDate : startDate;
+    return {
+      start: { date: startDate, dateTime: null },
+      end: { date: addOneDay(last), dateTime: null },
+    };
+  }
+  return {
+    start: { dateTime: new Date(startsAt).toISOString(), date: null },
+    end: { dateTime: new Date(endsAt).toISOString(), date: null },
+  };
+}
 
 interface CalendarAccountRow {
   id: string;
@@ -200,4 +236,211 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
 
     return { synced: rows.length, last_synced_at: syncedAt };
   });
+
+  // ── Cria um evento (envia ao Google e espelha no cache local) ─
+  app.post("/calendar/events", async (req, reply) => {
+    const user = await requireUser(req, reply);
+    if (!user) return;
+
+    const parsed = CreateCalendarEventSchema.safeParse(req.body);
+    if (!parsed.success) {
+      reply.code(400).send({
+        error: {
+          code: "invalid_input",
+          message: parsed.error.issues[0]?.message ?? "Dados inválidos.",
+        },
+      });
+      return;
+    }
+    const input = parsed.data;
+
+    const authed = await getAuthedCalendar(user.id);
+    if (!authed) {
+      reply.code(409).send({
+        error: { code: "not_connected", message: "Conecte o Google primeiro." },
+      });
+      return;
+    }
+
+    const { data: gEvent } = await authed.calendar.events.insert({
+      calendarId: "primary",
+      requestBody: {
+        summary: input.title,
+        description: input.description ?? undefined,
+        location: input.location ?? undefined,
+        ...toGoogleTiming(input.starts_at, input.ends_at, input.all_day),
+      },
+    });
+
+    const { data: saved, error } = await supabaseAdmin
+      .from("calendar_events")
+      .upsert(
+        {
+          user_id: user.id,
+          account_id: authed.accountId,
+          provider: "google" as const,
+          external_id: gEvent.id ?? null,
+          title: input.title,
+          description: input.description ?? null,
+          location: input.location ?? null,
+          starts_at: new Date(input.starts_at).toISOString(),
+          ends_at: new Date(input.ends_at).toISOString(),
+          all_day: input.all_day,
+          html_link: gEvent.htmlLink ?? null,
+        },
+        { onConflict: "account_id,external_id" },
+      )
+      .select()
+      .single();
+
+    if (error) {
+      reply
+        .code(500)
+        .send({ error: { code: "storage_failed", message: error.message } });
+      return;
+    }
+    return saved;
+  });
+
+  // ── Edita um evento (atualiza no Google e no cache local) ─────
+  app.patch<{ Params: { id: string } }>(
+    "/calendar/events/:id",
+    async (req, reply) => {
+      const user = await requireUser(req, reply);
+      if (!user) return;
+
+      const parsed = UpdateCalendarEventSchema.safeParse(req.body);
+      if (!parsed.success) {
+        reply.code(400).send({
+          error: {
+            code: "invalid_input",
+            message: parsed.error.issues[0]?.message ?? "Dados inválidos.",
+          },
+        });
+        return;
+      }
+      const patch = parsed.data;
+
+      const { data: existing } = await supabaseAdmin
+        .from("calendar_events")
+        .select("*")
+        .eq("id", req.params.id)
+        .eq("user_id", user.id)
+        .maybeSingle<{
+          external_id: string | null;
+          starts_at: string;
+          ends_at: string;
+          all_day: boolean;
+        }>();
+
+      if (!existing) {
+        reply.code(404).send({
+          error: { code: "not_found", message: "Evento não encontrado." },
+        });
+        return;
+      }
+
+      const startsAt = patch.starts_at ?? existing.starts_at;
+      const endsAt = patch.ends_at ?? existing.ends_at;
+      const allDay = patch.all_day ?? existing.all_day;
+      const timingChanged =
+        patch.starts_at !== undefined ||
+        patch.ends_at !== undefined ||
+        patch.all_day !== undefined;
+
+      const authed = await getAuthedCalendar(user.id);
+      if (!authed) {
+        reply.code(409).send({
+          error: {
+            code: "not_connected",
+            message: "Conecte o Google primeiro.",
+          },
+        });
+        return;
+      }
+
+      if (existing.external_id) {
+        const body: calendar_v3.Schema$Event = {};
+        if (patch.title !== undefined) body.summary = patch.title;
+        if (patch.description !== undefined)
+          body.description = patch.description ?? "";
+        if (patch.location !== undefined) body.location = patch.location ?? "";
+        if (timingChanged) Object.assign(body, toGoogleTiming(startsAt, endsAt, allDay));
+        await authed.calendar.events.patch({
+          calendarId: "primary",
+          eventId: existing.external_id,
+          requestBody: body,
+        });
+      }
+
+      const localPatch: Record<string, unknown> = {};
+      if (patch.title !== undefined) localPatch.title = patch.title;
+      if (patch.description !== undefined)
+        localPatch.description = patch.description ?? null;
+      if (patch.location !== undefined)
+        localPatch.location = patch.location ?? null;
+      if (patch.starts_at !== undefined)
+        localPatch.starts_at = new Date(patch.starts_at).toISOString();
+      if (patch.ends_at !== undefined)
+        localPatch.ends_at = new Date(patch.ends_at).toISOString();
+      if (patch.all_day !== undefined) localPatch.all_day = patch.all_day;
+
+      const { data: saved, error } = await supabaseAdmin
+        .from("calendar_events")
+        .update(localPatch)
+        .eq("id", req.params.id)
+        .select()
+        .single();
+
+      if (error) {
+        reply
+          .code(500)
+          .send({ error: { code: "storage_failed", message: error.message } });
+        return;
+      }
+      return saved;
+    },
+  );
+
+  // ── Exclui um evento (remove no Google e no cache local) ──────
+  app.delete<{ Params: { id: string } }>(
+    "/calendar/events/:id",
+    async (req, reply) => {
+      const user = await requireUser(req, reply);
+      if (!user) return;
+
+      const { data: existing } = await supabaseAdmin
+        .from("calendar_events")
+        .select("id,external_id")
+        .eq("id", req.params.id)
+        .eq("user_id", user.id)
+        .maybeSingle<{ id: string; external_id: string | null }>();
+
+      if (!existing) {
+        reply.code(404).send({
+          error: { code: "not_found", message: "Evento não encontrado." },
+        });
+        return;
+      }
+
+      const authed = await getAuthedCalendar(user.id);
+      if (authed && existing.external_id) {
+        try {
+          await authed.calendar.events.delete({
+            calendarId: "primary",
+            eventId: existing.external_id,
+          });
+        } catch {
+          // Evento pode já ter sido removido no Google — segue removendo local.
+        }
+      }
+
+      await supabaseAdmin
+        .from("calendar_events")
+        .delete()
+        .eq("id", req.params.id);
+
+      reply.code(204).send();
+    },
+  );
 }

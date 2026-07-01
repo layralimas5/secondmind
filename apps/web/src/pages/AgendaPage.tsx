@@ -1,13 +1,25 @@
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { CalendarDays, MapPin, RefreshCw, Plug, CheckCircle2 } from "lucide-react";
+import {
+  CalendarDays,
+  MapPin,
+  RefreshCw,
+  Plug,
+  Plus,
+  Pencil,
+  Trash2,
+  CheckCircle2,
+} from "lucide-react";
+import type { CalendarEvent } from "@secondmind/shared";
 import { PageHeader, SectionCard, Spinner, EmptyState } from "@/components/ui";
 import {
   useUpcomingEvents,
   useGoogleStatus,
   useSyncCalendar,
+  useDeleteEvent,
   startGoogleConnect,
 } from "@/hooks/useEvents";
+import { EventModal } from "@/components/EventModal";
 import { formatDayLabel, formatTime } from "@/lib/format";
 
 export function AgendaPage() {
@@ -15,8 +27,25 @@ export function AgendaPage() {
   const status = useGoogleStatus();
   const events = useUpcomingEvents(30);
   const sync = useSyncCalendar();
+  const removeEvent = useDeleteEvent();
   const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
+
+  function openNew() {
+    setEditingEvent(null);
+    setModalOpen(true);
+  }
+  function openEdit(ev: CalendarEvent) {
+    setEditingEvent(ev);
+    setModalOpen(true);
+  }
+  function onDelete(ev: CalendarEvent) {
+    if (window.confirm(`Excluir "${ev.title}"? Também remove do Google.`)) {
+      removeEvent.mutate(ev.id);
+    }
+  }
 
   // Mensagens vindas do redirect do OAuth
   useEffect(() => {
@@ -52,17 +81,22 @@ export function AgendaPage() {
         subtitle="Seus eventos do Google Calendar, sincronizados."
         action={
           connected ? (
-            <button
-              className="btn-ghost"
-              onClick={() => sync.mutate()}
-              disabled={sync.isPending}
-            >
-              <RefreshCw
-                size={15}
-                className={sync.isPending ? "animate-spin" : ""}
-              />
-              {sync.isPending ? "Sincronizando..." : "Sincronizar"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                className="btn-ghost"
+                onClick={() => sync.mutate()}
+                disabled={sync.isPending}
+              >
+                <RefreshCw
+                  size={15}
+                  className={sync.isPending ? "animate-spin" : ""}
+                />
+                {sync.isPending ? "Sincronizando..." : "Sincronizar"}
+              </button>
+              <button className="btn-primary" onClick={openNew}>
+                <Plus size={16} /> Novo evento
+              </button>
+            </div>
           ) : (
             <button className="btn-primary" onClick={connect} disabled={connecting}>
               <Plug size={16} />
@@ -105,7 +139,7 @@ export function AgendaPage() {
             {(events.data ?? []).map((ev) => (
               <li
                 key={ev.id}
-                className="flex items-start gap-4 border-b border-white/5 py-3 last:border-0"
+                className="group flex items-start gap-4 border-b border-white/5 py-3 last:border-0"
               >
                 <div className="w-16 shrink-0 text-right">
                   <p className="text-sm font-medium text-zinc-200">
@@ -136,11 +170,33 @@ export function AgendaPage() {
                     </p>
                   )}
                 </div>
+                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button
+                    onClick={() => openEdit(ev)}
+                    aria-label={`Editar ${ev.title}`}
+                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/5 hover:text-accent"
+                  >
+                    <Pencil size={15} />
+                  </button>
+                  <button
+                    onClick={() => onDelete(ev)}
+                    aria-label={`Excluir ${ev.title}`}
+                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-danger/10 hover:text-danger"
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                </div>
               </li>
             ))}
           </ul>
         )}
       </SectionCard>
+
+      <EventModal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        initial={editingEvent}
+      />
     </div>
   );
 }

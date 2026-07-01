@@ -1,6 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { endOfDay } from "date-fns";
-import type { CalendarEvent, GoogleAuthStatus } from "@secondmind/shared";
+import type {
+  CalendarEvent,
+  CreateCalendarEventInput,
+  GoogleAuthStatus,
+  UpdateCalendarEventInput,
+} from "@secondmind/shared";
 import { supabase } from "@/lib/supabase";
 import { apiFetch } from "@/lib/api";
 
@@ -49,4 +54,43 @@ export function useSyncCalendar() {
 export async function startGoogleConnect(): Promise<void> {
   const { url } = await apiFetch<{ url: string }>("/auth/google/start");
   window.location.href = url;
+}
+
+export function useCreateEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (input: CreateCalendarEventInput) =>
+      apiFetch<CalendarEvent>("/calendar/events", {
+        method: "POST",
+        body: JSON.stringify(input),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+  });
+}
+
+export function useUpdateEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      patch,
+    }: {
+      id: string;
+      patch: UpdateCalendarEventInput;
+    }) =>
+      apiFetch<CalendarEvent>(`/calendar/events/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(patch),
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+  });
+}
+
+export function useDeleteEvent() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) =>
+      apiFetch<void>(`/calendar/events/${id}`, { method: "DELETE" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+  });
 }
