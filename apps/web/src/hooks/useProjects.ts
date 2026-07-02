@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   generateSchedule,
+  type ChargeDraft,
   type Client,
   type ClientCompany,
   type CreateProjectInput,
@@ -225,13 +226,23 @@ export function useCreateProject(clientId: string) {
         companyName = (company as { name?: string } | null)?.name ?? null;
       }
 
-      const schedule = generateSchedule({
-        method: input.payment_method,
-        totalCents: input.total_amount_cents,
-        entradaCents: input.entrada_cents,
-        installments: input.installments,
-        startOn: input.started_on,
-      });
+      // Modo manual: usa as cobranças informadas. Senão, gera automaticamente.
+      const schedule: Array<{
+        kind: "entrada" | "parcela";
+        seq: number;
+        amount_cents: number;
+        due_on: string | null;
+        note?: string | null;
+      }> =
+        input.charges && input.charges.length > 0
+          ? input.charges
+          : generateSchedule({
+              method: input.payment_method,
+              totalCents: input.total_amount_cents,
+              entradaCents: input.entrada_cents,
+              installments: input.installments,
+              startOn: input.started_on,
+            });
 
       if (schedule.length > 0) {
         const rows = schedule.map((s) => ({
@@ -242,6 +253,7 @@ export function useCreateProject(clientId: string) {
           seq: s.seq,
           amount_cents: s.amount_cents,
           due_on: s.due_on,
+          note: s.note ?? null,
         }));
         const { data: payRows, error: payErr } = await supabase
           .from("project_payments")
@@ -258,16 +270,18 @@ export function useCreateProject(clientId: string) {
           (client as { name?: string } | null)?.name ?? "Cliente";
         const who = companyName ? `${clientName} (${companyName})` : clientName;
 
-        // Cada cobrança vira um RECEBÍVEL AGENDADO: uma transação (receita,
-        // escopo empresa) datada no vencimento. Aparece como "agendado" e
-        // conta sozinha no financeiro/dashboard quando a data chega.
+        // Cobrança COM data vira um recebível agendado: uma transação (receita,
+        // escopo empresa) datada no vencimento. Cobrança CONDICIONAL (sem data)
+        // não gera lançamento agora — só quando for marcada como recebida.
         for (const p of payRows as ProjectPayment[]) {
+          if (!p.due_on) continue;
           const label =
-            input.payment_method === "credito"
+            p.note?.trim() ||
+            (input.payment_method === "credito"
               ? "Valor total (cartão)"
               : p.kind === "entrada"
                 ? "Entrada"
-                : `Parcela ${p.seq}`;
+                : `Parcela ${p.seq}`);
           const { data: tx, error: txErr } = await supabase
             .from("transactions")
             .insert({
@@ -347,9 +361,20 @@ export function useDeleteProject(_clientId: string) {
   });
 }
 
+const invalidatePayments = (qc: ReturnType<typeof useQueryClient>) => {
+  qc.invalidateQueries({ queryKey: ["payments"] });
+  qc.invalidateQueries({ queryKey: ["business-overview"] });
+  qc.invalidateQueries({ queryKey: ["transactions"] });
+};
+
+function chargeLabel(kind: string, seq: number, note?: string | null): string {
+  return note?.trim() || (kind === "entrada" ? "Entrada" : `Parcela ${seq}`);
+}
+
 /**
- * Edita uma cobrança (valor e/ou vencimento) e mantém o lançamento
- * vinculado em sincronia — evita divergência entre cobrança e financeiro.
+ * Edita uma cobrança (valor, vencimento opcional e condição) mantendo o
+ * lançamento vinculado em sincronia. Cobrança sem data vira condicional:
+ * o recebível só existe quando ela é marcada como recebida.
  */
 export function useUpdatePayment(_clientId: string) {
   const qc = useQueryClient();
@@ -358,36 +383,158 @@ export function useUpdatePayment(_clientId: string) {
       payment,
       amount_cents,
       due_on,
+      note,
+      clientName,
+      projectTitle,
     }: {
       payment: ProjectPayment;
       amount_cents: number;
-      due_on: string;
+      due_on: string | null;
+      note: string | null;
+      clientName: string;
+      projectTitle: string;
     }): Promise<void> => {
+      const userId = await currentUserId();
       const { error } = await supabase
         .from("project_payments")
-        .update({ amount_cents, due_on })
+        .update({ amount_cents, due_on, note })
         .eq("id", payment.id);
       if (error) throw error;
 
-      // Sincroniza o recebível (lançamento) quando existir.
-      if (payment.transaction_id) {
-        const txPatch: { amount_cents: number; occurred_on?: string } = {
-          amount_cents,
-        };
-        // Se ainda não foi confirmado, o lançamento acompanha o vencimento.
-        if (!payment.paid) txPatch.occurred_on = due_on;
-        const { error: txError } = await supabase
+      // Já recebido: não mexe na data do recebimento, só no valor.
+      if (payment.paid) {
+        if (payment.transaction_id) {
+          await supabase
+            .from("transactions")
+            .update({ amount_cents })
+            .eq("id", payment.transaction_id);
+        }
+        return;
+      }
+
+      // Ainda não recebido:
+      if (payment.transaction_id && due_on) {
+        // Continua datada → atualiza valor e vencimento do recebível.
+        await supabase
           .from("transactions")
-          .update(txPatch)
+          .update({ amount_cents, occurred_on: due_on })
           .eq("id", payment.transaction_id);
-        if (txError) throw txError;
+      } else if (payment.transaction_id && !due_on) {
+        // Virou condicional → remove o recebível agendado.
+        await supabase
+          .from("transactions")
+          .delete()
+          .eq("id", payment.transaction_id);
+        await supabase
+          .from("project_payments")
+          .update({ transaction_id: null })
+          .eq("id", payment.id);
+      } else if (!payment.transaction_id && due_on) {
+        // Ganhou data → cria o recebível agendado.
+        const { data: tx } = await supabase
+          .from("transactions")
+          .insert({
+            user_id: userId,
+            kind: "income",
+            scope: "business",
+            amount_cents,
+            occurred_on: due_on,
+            description: `${clientName} · ${projectTitle} · ${chargeLabel(payment.kind, payment.seq, note)}`,
+            client_id: payment.client_id,
+            project_id: payment.project_id,
+          })
+          .select("id")
+          .single();
+        if (tx) {
+          await supabase
+            .from("project_payments")
+            .update({ transaction_id: (tx as { id: string }).id })
+            .eq("id", payment.id);
+        }
       }
     },
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ["payments"] });
-      qc.invalidateQueries({ queryKey: ["business-overview"] });
-      qc.invalidateQueries({ queryKey: ["transactions"] });
+    onSuccess: () => invalidatePayments(qc),
+  });
+}
+
+/** Adiciona uma cobrança a um projeto existente (com ou sem data). */
+export function useAddPayment(clientId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      projectId,
+      projectTitle,
+      clientName,
+      charge,
+    }: {
+      projectId: string;
+      projectTitle: string;
+      clientName: string;
+      charge: ChargeDraft;
+    }): Promise<void> => {
+      const userId = await currentUserId();
+      const { data: pay, error } = await supabase
+        .from("project_payments")
+        .insert({
+          user_id: userId,
+          project_id: projectId,
+          client_id: clientId,
+          kind: charge.kind,
+          seq: charge.seq,
+          amount_cents: charge.amount_cents,
+          due_on: charge.due_on,
+          note: charge.note ?? null,
+        })
+        .select()
+        .single();
+      if (error) throw error;
+      const p = pay as ProjectPayment;
+
+      if (p.due_on) {
+        const { data: tx } = await supabase
+          .from("transactions")
+          .insert({
+            user_id: userId,
+            kind: "income",
+            scope: "business",
+            amount_cents: p.amount_cents,
+            occurred_on: p.due_on,
+            description: `${clientName} · ${projectTitle} · ${chargeLabel(p.kind, p.seq, p.note)}`,
+            client_id: clientId,
+            project_id: projectId,
+          })
+          .select("id")
+          .single();
+        if (tx) {
+          await supabase
+            .from("project_payments")
+            .update({ transaction_id: (tx as { id: string }).id })
+            .eq("id", p.id);
+        }
+      }
     },
+    onSuccess: () => invalidatePayments(qc),
+  });
+}
+
+/** Remove uma cobrança (e o lançamento vinculado, se houver). */
+export function useDeletePayment(_clientId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (payment: ProjectPayment): Promise<void> => {
+      if (payment.transaction_id) {
+        await supabase
+          .from("transactions")
+          .delete()
+          .eq("id", payment.transaction_id);
+      }
+      const { error } = await supabase
+        .from("project_payments")
+        .delete()
+        .eq("id", payment.id);
+      if (error) throw error;
+    },
+    onSuccess: () => invalidatePayments(qc),
   });
 }
 
@@ -449,9 +596,10 @@ export function useTogglePayment(clientId: string) {
             .eq("id", payment.id);
           if (error) throw error;
         } else {
-          // Compat.: cobrança antiga sem recebível — cria a transação agora.
+          // Sem recebível ainda (cobrança condicional/antiga) — cria agora.
           const label =
-            payment.kind === "entrada" ? "Entrada" : `Parcela ${payment.seq}`;
+            payment.note?.trim() ||
+            (payment.kind === "entrada" ? "Entrada" : `Parcela ${payment.seq}`);
           const { data: tx, error: txErr } = await supabase
             .from("transactions")
             .insert({
@@ -477,17 +625,28 @@ export function useTogglePayment(clientId: string) {
             .eq("id", payment.id);
           if (error) throw error;
         }
+      } else if (payment.transaction_id && payment.due_on) {
+        // Com data: a transação volta para o vencimento agendado.
+        await supabase
+          .from("transactions")
+          .update({ occurred_on: payment.due_on })
+          .eq("id", payment.transaction_id);
+        const { error } = await supabase
+          .from("project_payments")
+          .update({ paid: false, paid_on: null })
+          .eq("id", payment.id);
+        if (error) throw error;
       } else {
-        // Reverter: a transação volta para a data agendada (continua no sistema).
+        // Condicional (sem data): remove o lançamento criado ao confirmar.
         if (payment.transaction_id) {
           await supabase
             .from("transactions")
-            .update({ occurred_on: payment.due_on })
+            .delete()
             .eq("id", payment.transaction_id);
         }
         const { error } = await supabase
           .from("project_payments")
-          .update({ paid: false, paid_on: null })
+          .update({ paid: false, paid_on: null, transaction_id: null })
           .eq("id", payment.id);
         if (error) throw error;
       }

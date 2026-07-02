@@ -9,24 +9,32 @@ export function PaymentEditModal({
   onClose,
   payment,
   clientId,
+  clientName,
+  projectTitle,
   label,
 }: {
   open: boolean;
   onClose: () => void;
   payment: ProjectPayment | null;
   clientId: string;
+  clientName: string;
+  projectTitle: string;
   label: string;
 }) {
   const update = useUpdatePayment(clientId);
   const [amount, setAmount] = useState("");
+  const [conditional, setConditional] = useState(false);
   const [due, setDue] = useState("");
+  const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open || !payment) return;
     setError(null);
     setAmount((payment.amount_cents / 100).toString().replace(".", ","));
-    setDue(payment.due_on);
+    setConditional(payment.due_on == null);
+    setDue(payment.due_on ?? "");
+    setNote(payment.note ?? "");
   }, [open, payment]);
 
   async function onSubmit(e: FormEvent) {
@@ -38,15 +46,18 @@ export function PaymentEditModal({
       setError("Informe um valor válido.");
       return;
     }
-    if (!due) {
-      setError("Informe o vencimento.");
+    if (!conditional && !due) {
+      setError("Informe o vencimento (ou marque como condicional).");
       return;
     }
     try {
       await update.mutateAsync({
         payment,
         amount_cents: cents,
-        due_on: due,
+        due_on: conditional ? null : due,
+        note: note.trim() || null,
+        clientName,
+        projectTitle,
       });
       onClose();
     } catch (err) {
@@ -74,7 +85,7 @@ export function PaymentEditModal({
           </div>
           <div>
             <label className="label" htmlFor="pay-due">
-              Vencimento *
+              Vencimento
             </label>
             <input
               id="pay-due"
@@ -82,15 +93,44 @@ export function PaymentEditModal({
               className="input"
               value={due}
               onChange={(e) => setDue(e.target.value)}
-              required
+              disabled={conditional}
             />
           </div>
         </div>
 
-        {payment?.paid && (
+        <label className="flex w-fit items-center gap-2 text-sm text-zinc-300">
+          <input
+            type="checkbox"
+            className="h-4 w-4 accent-accent"
+            checked={conditional}
+            onChange={(e) => setConditional(e.target.checked)}
+          />
+          Condicional (sem data definida)
+        </label>
+
+        <div>
+          <label className="label" htmlFor="pay-note">
+            Condição / observação
+          </label>
+          <input
+            id="pay-note"
+            className="input"
+            placeholder="Ex.: 50% à vista · até sair a obra · 1ª parcela do cartão"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </div>
+
+        {conditional && (
           <p className="text-[11px] text-zinc-500">
-            Esta cobrança já foi recebida — mudar o vencimento não altera a data
-            do recebimento, apenas o valor é atualizado no financeiro.
+            Cobrança condicional não entra no financeiro até você marcá-la como
+            recebida. O assistente vai te lembrar dela de tempos em tempos.
+          </p>
+        )}
+        {payment?.paid && !conditional && (
+          <p className="text-[11px] text-zinc-500">
+            Já recebida — mudar o vencimento não altera a data do recebimento,
+            só o valor é atualizado no financeiro.
           </p>
         )}
 

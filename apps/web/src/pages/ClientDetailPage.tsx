@@ -54,8 +54,9 @@ function ProjectCard({
   onEdit: () => void;
 }) {
   const t = todayISO();
-  // Recebido = confirmado OU já venceu (caiu na data).
-  const realized = (p: ProjectPayment) => p.paid || p.due_on <= t;
+  // Recebido = confirmado OU já venceu (caiu na data). Condicional (sem data) não conta.
+  const realized = (p: ProjectPayment) =>
+    p.paid || (p.due_on != null && p.due_on <= t);
   const paid = payments
     .filter(realized)
     .reduce((s, p) => s + p.amount_cents, 0);
@@ -151,6 +152,13 @@ function ProjectCard({
   );
 }
 
+interface ManualCharge {
+  note: string;
+  amount: string;
+  conditional: boolean;
+  due: string;
+}
+
 export function ClientDetailPage() {
   const { id = "" } = useParams();
   const client = useClient(id);
@@ -163,14 +171,34 @@ export function ClientDetailPage() {
 
   const [showForm, setShowForm] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [title, setTitle] = useState("");
   const [total, setTotal] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("debito");
   const [entrada, setEntrada] = useState("");
+  const [entradaPct, setEntradaPct] = useState(false);
   const [installments, setInstallments] = useState("1");
   const [startOn, setStartOn] = useState(todayISO());
   const [companyId, setCompanyId] = useState("");
   const [newCompany, setNewCompany] = useState("");
+  const [manualCharges, setManualCharges] = useState<ManualCharge[]>([
+    { note: "", amount: "", conditional: false, due: todayISO() },
+  ]);
+
+  function setCharge(i: number, patch: Partial<ManualCharge>) {
+    setManualCharges((prev) =>
+      prev.map((c, idx) => (idx === i ? { ...c, ...patch } : c)),
+    );
+  }
+  function addCharge() {
+    setManualCharges((prev) => [
+      ...prev,
+      { note: "", amount: "", conditional: false, due: todayISO() },
+    ]);
+  }
+  function removeCharge(i: number) {
+    setManualCharges((prev) => prev.filter((_, idx) => idx !== i));
+  }
 
   const companyNameById = useMemo(() => {
     const map = new Map<string, string>();
@@ -196,40 +224,90 @@ export function ClientDetailPage() {
     return map;
   }, [payments.data]);
 
-  // Pré-visualização das cobranças que você vai receber.
+  // Entrada em centavos (aceita valor em R$ ou porcentagem do total).
+  const entradaCents = useMemo(() => {
+    const totalCents = parseReaisToCents(total);
+    return entradaPct
+      ? Math.round((totalCents * (Number(entrada.replace(",", ".")) || 0)) / 100)
+      : parseReaisToCents(entrada);
+  }, [entrada, entradaPct, total]);
+
+  const manualTotal = useMemo(
+    () =>
+      manualCharges.reduce((s, c) => s + parseReaisToCents(c.amount), 0),
+    [manualCharges],
+  );
+
+  // Pré-visualização (modo automático) das cobranças que você vai receber.
   const preview = useMemo(() => {
+    if (mode !== "auto") return null;
     const totalCents = parseReaisToCents(total);
     if (totalCents <= 0) return null;
     return generateSchedule({
       method,
       totalCents,
-      entradaCents: parseReaisToCents(entrada),
+      entradaCents: method === "credito" ? 0 : entradaCents,
       installments: Number(installments) || 0,
       startOn,
     });
-  }, [method, total, entrada, installments, startOn]);
+  }, [mode, method, total, entradaCents, installments, startOn]);
 
-  async function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    const totalCents = parseReaisToCents(total);
-    if (!title.trim() || totalCents <= 0) return;
-    await createProject.mutateAsync({
-      title: title.trim(),
-      company_id: companyId || null,
-      total_amount_cents: totalCents,
-      payment_method: method,
-      entrada_cents: method === "credito" ? 0 : parseReaisToCents(entrada),
-      installments: Number(installments) || 0,
-      started_on: startOn,
-    });
+  function resetForm() {
+    setMode("auto");
     setTitle("");
     setTotal("");
     setMethod("debito");
     setEntrada("");
+    setEntradaPct(false);
     setInstallments("1");
     setStartOn(todayISO());
     setCompanyId("");
+    setManualCharges([
+      { note: "", amount: "", conditional: false, due: todayISO() },
+    ]);
     setShowForm(false);
+  }
+
+  async function onSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!title.trim()) return;
+
+    if (mode === "manual") {
+      const charges = manualCharges
+        .map((c, i) => ({
+          kind: "parcela" as const,
+          seq: i + 1,
+          amount_cents: parseReaisToCents(c.amount),
+          due_on: c.conditional ? null : c.due,
+          note: c.note.trim() || null,
+        }))
+        .filter((c) => c.amount_cents > 0);
+      if (charges.length === 0) return;
+      const totalCents = charges.reduce((s, c) => s + c.amount_cents, 0);
+      await createProject.mutateAsync({
+        title: title.trim(),
+        company_id: companyId || null,
+        total_amount_cents: totalCents,
+        payment_method: method,
+        entrada_cents: 0,
+        installments: 0,
+        started_on: startOn,
+        charges,
+      });
+    } else {
+      const totalCents = parseReaisToCents(total);
+      if (totalCents <= 0) return;
+      await createProject.mutateAsync({
+        title: title.trim(),
+        company_id: companyId || null,
+        total_amount_cents: totalCents,
+        payment_method: method,
+        entrada_cents: method === "credito" ? 0 : entradaCents,
+        installments: Number(installments) || 0,
+        started_on: startOn,
+      });
+    }
+    resetForm();
   }
 
   if (client.isLoading) return <Spinner label="Carregando cliente..." />;
@@ -425,102 +503,224 @@ export function ClientDetailPage() {
                   </div>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                  <div>
-                    <label className="label" htmlFor="p-total">
-                      Valor total (R$) *
-                    </label>
-                    <input
-                      id="p-total"
-                      className="input"
-                      inputMode="decimal"
-                      placeholder="0,00"
-                      value={total}
-                      onChange={(e) => setTotal(e.target.value)}
-                      required
-                    />
+                {/* Modo de cobrança */}
+                <div>
+                  <span className="label">Como cobrar</span>
+                  <div className="grid grid-cols-2 gap-2">
+                    {(
+                      [
+                        { v: "auto", label: "Automático" },
+                        { v: "manual", label: "Manual" },
+                      ] as const
+                    ).map((m) => (
+                      <button
+                        key={m.v}
+                        type="button"
+                        onClick={() => setMode(m.v)}
+                        className={cn(
+                          "rounded-lg border px-3 py-2 text-sm transition-colors",
+                          mode === m.v
+                            ? "border-accent/40 bg-accent/10 text-white"
+                            : "border-white/10 text-zinc-400 hover:bg-white/5",
+                        )}
+                      >
+                        {m.label}
+                      </button>
+                    ))}
                   </div>
-
-                  {method === "debito" && (
-                    <div>
-                      <label className="label" htmlFor="p-entrada">
-                        Entrada (R$)
-                      </label>
-                      <input
-                        id="p-entrada"
-                        className="input"
-                        inputMode="decimal"
-                        placeholder="0,00"
-                        value={entrada}
-                        onChange={(e) => setEntrada(e.target.value)}
-                      />
-                    </div>
-                  )}
-
-                  <div>
-                    <label className="label" htmlFor="p-inst">
-                      {method === "credito"
-                        ? "Parcelas no cartão (cliente)"
-                        : "Nº de parcelas"}
-                    </label>
-                    <input
-                      id="p-inst"
-                      type="number"
-                      min={method === "credito" ? 1 : 0}
-                      max={120}
-                      className="input"
-                      value={installments}
-                      onChange={(e) => setInstallments(e.target.value)}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="label" htmlFor="p-start">
-                      Data de início
-                    </label>
-                    <input
-                      id="p-start"
-                      type="date"
-                      className="input"
-                      value={startOn}
-                      onChange={(e) => setStartOn(e.target.value)}
-                    />
-                  </div>
+                  <p className="mt-1 text-[11px] text-zinc-600">
+                    {mode === "auto"
+                      ? "Entrada + parcelas geradas automaticamente."
+                      : "Você monta cada cobrança: valor, data (opcional) e condição."}
+                  </p>
                 </div>
 
-                {method === "credito" && (
-                  <p className="flex items-center gap-1.5 text-xs text-accent">
-                    <CreditCard size={13} />
-                    Você recebe o valor total de uma vez — o parcelamento é só do
-                    cliente.
-                  </p>
-                )}
+                {mode === "auto" ? (
+                  <>
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      <div>
+                        <label className="label" htmlFor="p-total">
+                          Valor total (R$) *
+                        </label>
+                        <input
+                          id="p-total"
+                          className="input"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={total}
+                          onChange={(e) => setTotal(e.target.value)}
+                          required={mode === "auto"}
+                        />
+                      </div>
 
-                {/* Preview da divisão */}
-                {preview && preview.length > 0 && (
-                  <div className="rounded-xl border border-white/5 bg-white/[0.02] p-3">
-                    <p className="mb-2 text-xs font-medium text-zinc-400">
-                      Cobranças geradas ({preview.length})
-                    </p>
-                    <div className="flex flex-wrap gap-2">
-                      {preview.map((s) => (
-                        <span
-                          key={`${s.kind}-${s.seq}`}
-                          className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
-                        >
-                          {s.kind === "entrada"
-                            ? "Entrada"
-                            : `P${s.seq}`}{" "}
-                          <span className="text-zinc-500">·</span>{" "}
-                          {formatCurrency(s.amount_cents)}{" "}
-                          <span className="text-zinc-600">
-                            ({formatDateBR(s.due_on)})
-                          </span>
-                        </span>
-                      ))}
+                      {method === "debito" && (
+                        <div>
+                          <div className="flex items-center justify-between">
+                            <label className="label mb-0" htmlFor="p-entrada">
+                              Entrada
+                            </label>
+                            <button
+                              type="button"
+                              onClick={() => setEntradaPct((v) => !v)}
+                              className="text-[11px] text-accent hover:text-accent-soft"
+                            >
+                              {entradaPct ? "em %" : "em R$"}
+                            </button>
+                          </div>
+                          <input
+                            id="p-entrada"
+                            className="input"
+                            inputMode="decimal"
+                            placeholder={entradaPct ? "Ex.: 50" : "0,00"}
+                            value={entrada}
+                            onChange={(e) => setEntrada(e.target.value)}
+                          />
+                          {entradaPct && entradaCents > 0 && (
+                            <p className="mt-1 text-[11px] text-zinc-600">
+                              = {formatCurrency(entradaCents)}
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      <div>
+                        <label className="label" htmlFor="p-inst">
+                          {method === "credito"
+                            ? "Parcelas no cartão (cliente)"
+                            : "Nº de parcelas"}
+                        </label>
+                        <input
+                          id="p-inst"
+                          type="number"
+                          min={method === "credito" ? 1 : 0}
+                          max={120}
+                          className="input"
+                          value={installments}
+                          onChange={(e) => setInstallments(e.target.value)}
+                        />
+                      </div>
                     </div>
+
+                    {method === "credito" && (
+                      <p className="flex items-center gap-1.5 text-xs text-accent">
+                        <CreditCard size={13} />
+                        Você recebe o valor total de uma vez — o parcelamento é
+                        só do cliente.
+                      </p>
+                    )}
+
+                    {preview && preview.length > 0 && (
+                      <div className="rounded-xl border border-white/5 bg-white/[0.02] p-3">
+                        <p className="mb-2 text-xs font-medium text-zinc-400">
+                          Cobranças geradas ({preview.length})
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {preview.map((s) => (
+                            <span
+                              key={`${s.kind}-${s.seq}`}
+                              className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
+                            >
+                              {s.kind === "entrada" ? "Entrada" : `P${s.seq}`}{" "}
+                              <span className="text-zinc-500">·</span>{" "}
+                              {formatCurrency(s.amount_cents)}{" "}
+                              <span className="text-zinc-600">
+                                ({formatDateBR(s.due_on)})
+                              </span>
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div className="space-y-2">
+                    <span className="label">Cobranças</span>
+                    {manualCharges.map((c, i) => (
+                      <div
+                        key={i}
+                        className="space-y-2 rounded-xl border border-white/5 bg-white/[0.02] p-3"
+                      >
+                        <div className="flex items-center gap-2">
+                          <input
+                            className="input"
+                            placeholder="Descrição / condição (ex.: 50% à vista)"
+                            value={c.note}
+                            onChange={(e) =>
+                              setCharge(i, { note: e.target.value })
+                            }
+                          />
+                          {manualCharges.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => removeCharge(i)}
+                              className="btn-ghost shrink-0 px-2"
+                              aria-label="Remover cobrança"
+                            >
+                              <X size={14} />
+                            </button>
+                          )}
+                        </div>
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <input
+                            className="input"
+                            inputMode="decimal"
+                            placeholder="Valor R$"
+                            value={c.amount}
+                            onChange={(e) =>
+                              setCharge(i, { amount: e.target.value })
+                            }
+                          />
+                          <input
+                            type="date"
+                            className="input"
+                            value={c.due}
+                            disabled={c.conditional}
+                            onChange={(e) =>
+                              setCharge(i, { due: e.target.value })
+                            }
+                          />
+                        </div>
+                        <label className="flex w-fit items-center gap-2 text-xs text-zinc-400">
+                          <input
+                            type="checkbox"
+                            className="h-3.5 w-3.5 accent-accent"
+                            checked={c.conditional}
+                            onChange={(e) =>
+                              setCharge(i, { conditional: e.target.checked })
+                            }
+                          />
+                          Condicional (sem data — ex.: "até sair a obra")
+                        </label>
+                      </div>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={addCharge}
+                      className="btn-ghost w-full justify-center"
+                    >
+                      <Plus size={15} /> Adicionar cobrança
+                    </button>
+                    {manualTotal > 0 && (
+                      <p className="text-xs text-zinc-500">
+                        Total das cobranças: {formatCurrency(manualTotal)}
+                      </p>
+                    )}
                   </div>
                 )}
+
+                {/* Data de início (registro do projeto) */}
+                <div>
+                  <label className="label" htmlFor="p-start">
+                    Data de início
+                  </label>
+                  <input
+                    id="p-start"
+                    type="date"
+                    className="input"
+                    value={startOn}
+                    onChange={(e) => setStartOn(e.target.value)}
+                  />
+                </div>
 
                 <div className="flex items-center gap-3">
                   <button

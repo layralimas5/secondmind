@@ -39,7 +39,9 @@ export const ProjectPaymentSchema = z.object({
   kind: PaymentKind,
   seq: z.number().int(),
   amount_cents: z.number().int().positive(),
-  due_on: z.string().date(),
+  // Cobrança condicional (ex.: "até sair a obra") não tem data → null.
+  due_on: z.string().date().nullable().default(null),
+  note: z.string().max(300).nullable().default(null),
   paid: z.boolean().default(false),
   paid_on: z.string().date().nullable().default(null),
   transaction_id: z.string().uuid().nullable().default(null),
@@ -47,6 +49,16 @@ export const ProjectPaymentSchema = z.object({
   updated_at: z.string().datetime({ offset: true }),
 });
 export type ProjectPayment = z.infer<typeof ProjectPaymentSchema>;
+
+/** Cobrança montada manualmente no formulário (modo manual). */
+export const ChargeDraftSchema = z.object({
+  kind: PaymentKind,
+  seq: z.number().int(),
+  amount_cents: z.number().int().positive(),
+  due_on: z.string().date().nullable(),
+  note: z.string().max(300).nullable().optional(),
+});
+export type ChargeDraft = z.infer<typeof ChargeDraftSchema>;
 
 /** Dados do formulário "Novo projeto" (valores em centavos). */
 export const CreateProjectInput = z.object({
@@ -59,6 +71,8 @@ export const CreateProjectInput = z.object({
   entrada_cents: z.number().int().nonnegative().default(0),
   installments: z.number().int().min(0).max(120).default(1),
   started_on: z.string().date(),
+  // Modo manual: cobranças montadas à mão. Se presente, ignora o schedule automático.
+  charges: z.array(ChargeDraftSchema).optional(),
 });
 export type CreateProjectInput = z.infer<typeof CreateProjectInput>;
 

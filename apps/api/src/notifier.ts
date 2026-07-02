@@ -128,6 +128,29 @@ async function generateNotifications(): Promise<void> {
     });
   }
 
+  // ── Cobranças condicionais em aberto (lembrete semanal) ─────
+  if (now.getHours() >= 7) {
+    const weekKey = Math.floor(now.getTime() / (7 * 24 * 3600_000));
+    const { data: conditional } = await supabaseAdmin
+      .from("project_payments")
+      .select("id,user_id,amount_cents,note")
+      .eq("paid", false)
+      .is("due_on", null);
+
+    for (const c of conditional ?? []) {
+      await insertIfNew({
+        user_id: c.user_id,
+        kind: "payment_due",
+        title: "Cobrança condicional em aberto",
+        body: `${brl(c.amount_cents)}${c.note ? ` · ${c.note}` : ""} — lembre de cobrar quando a condição for atendida.`,
+        ref_type: "payment",
+        ref_id: c.id,
+        url: "/workspace/financeiro",
+        dedupe_key: `payment_cond:${c.id}:${weekKey}`,
+      });
+    }
+  }
+
   // ── Resumo do dia (uma vez, a partir das 7h) ────────────────
   if (now.getHours() >= 7) {
     const userIds = new Set<string>();

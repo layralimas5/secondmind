@@ -6,7 +6,9 @@ import {
   Banknote,
   Check,
   CreditCard,
+  HelpCircle,
   Pencil,
+  Plus,
   Trash2,
 } from "lucide-react";
 import {
@@ -21,9 +23,11 @@ import {
   usePaymentsOfProject,
   useDeleteProject,
   useTogglePayment,
+  useDeletePayment,
 } from "@/hooks/useProjects";
 import { ProjectEditModal } from "@/components/ProjectEditModal";
 import { PaymentEditModal } from "@/components/PaymentEditModal";
+import { AddPaymentModal } from "@/components/AddPaymentModal";
 import { formatCurrency, formatDateBR, todayISO } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -31,6 +35,7 @@ export function ProjectDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [editOpen, setEditOpen] = useState(false);
+  const [addOpen, setAddOpen] = useState(false);
   const [editingPayment, setEditingPayment] = useState<ProjectPayment | null>(
     null,
   );
@@ -40,6 +45,7 @@ export function ProjectDetailPage() {
   const payments = usePaymentsOfProject(id);
   const toggle = useTogglePayment(clientId);
   const remove = useDeleteProject(clientId);
+  const removePayment = useDeletePayment(clientId);
 
   if (project.isLoading) return <Spinner label="Carregando projeto..." />;
   if (!project.data) {
@@ -57,7 +63,9 @@ export function ProjectDetailPage() {
   const clientName = client.data?.name ?? "Cliente";
   const list = payments.data ?? [];
   const t = todayISO();
-  const isReceived = (pay: ProjectPayment) => pay.paid || pay.due_on <= t;
+  const isReceived = (pay: ProjectPayment) =>
+    pay.paid || (pay.due_on != null && pay.due_on <= t);
+  const isConditional = (pay: ProjectPayment) => pay.due_on == null && !pay.paid;
   const paid = list
     .filter(isReceived)
     .reduce((s, x) => s + x.amount_cents, 0);
@@ -65,6 +73,8 @@ export function ProjectDetailPage() {
     p.total_amount_cents > 0
       ? Math.round((paid / p.total_amount_cents) * 100)
       : 0;
+  const nextSeq =
+    list.reduce((max, x) => Math.max(max, x.seq), 0) + 1;
 
   function onDelete() {
     if (window.confirm("Excluir este projeto e suas cobranças?")) {
@@ -72,7 +82,12 @@ export function ProjectDetailPage() {
     }
   }
 
+  function onDeletePayment(pay: ProjectPayment) {
+    if (window.confirm("Excluir esta cobrança?")) removePayment.mutate(pay);
+  }
+
   function paymentLabel(pay: ProjectPayment): string {
+    if (pay.note?.trim()) return pay.note.trim();
     if (p.payment_method === "credito") return "Valor total (cartão)";
     return pay.kind === "entrada" ? "Entrada" : `Parcela ${pay.seq}`;
   }
@@ -162,7 +177,14 @@ export function ProjectDetailPage() {
       </div>
 
       {/* Cobranças */}
-      <SectionCard title="Cobranças">
+      <SectionCard
+        title="Cobranças"
+        action={
+          <button className="btn-ghost !py-1.5" onClick={() => setAddOpen(true)}>
+            <Plus size={15} /> Nova cobrança
+          </button>
+        }
+      >
         {payments.isLoading ? (
           <Spinner />
         ) : list.length === 0 ? (
@@ -171,9 +193,10 @@ export function ProjectDetailPage() {
           <div className="divide-y divide-white/5">
             {list.map((pay) => {
               const received = isReceived(pay);
-              const future = !received;
+              const conditional = isConditional(pay);
+              const future = !received && !conditional;
               return (
-                <div key={pay.id} className="flex items-center gap-3 py-3">
+                <div key={pay.id} className="group flex items-center gap-3 py-3">
                   <button
                     onClick={() =>
                       toggle.mutate({
@@ -184,14 +207,16 @@ export function ProjectDetailPage() {
                     }
                     disabled={toggle.isPending}
                     aria-label={
-                      pay.paid ? "Reverter recebimento" : "Confirmar recebimento"
+                      pay.paid ? "Reverter recebimento" : "Marcar como recebida"
                     }
                     title={
-                      future
-                        ? "Confirmar recebimento antecipado"
-                        : pay.paid
-                          ? "Reverter para a data agendada"
-                          : "Recebido (na data prevista)"
+                      conditional
+                        ? "Marcar como recebida"
+                        : future
+                          ? "Confirmar recebimento antecipado"
+                          : pay.paid
+                            ? "Reverter recebimento"
+                            : "Recebido (na data prevista)"
                     }
                     className={cn(
                       "grid h-6 w-6 shrink-0 place-items-center rounded-md border transition-colors",
@@ -203,19 +228,29 @@ export function ProjectDetailPage() {
                     <Check size={14} />
                   </button>
                   <div className="min-w-0 flex-1">
-                    <p className="text-sm text-zinc-200">{paymentLabel(pay)}</p>
+                    <p className="truncate text-sm text-zinc-200">
+                      {paymentLabel(pay)}
+                    </p>
                     <p className="text-[11px] text-zinc-500">
                       {pay.paid && pay.paid_on
                         ? `Recebido em ${formatDateBR(pay.paid_on)}`
-                        : received
-                          ? `Recebido · ${formatDateBR(pay.due_on)}`
-                          : `Agendado · vence ${formatDateBR(pay.due_on)}`}
+                        : conditional
+                          ? "Condicional · sem data definida"
+                          : received
+                            ? `Recebido · ${formatDateBR(pay.due_on!)}`
+                            : `Agendado · vence ${formatDateBR(pay.due_on!)}`}
                     </p>
                   </div>
-                  {future && (
-                    <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning">
-                      agendado
+                  {conditional ? (
+                    <span className="flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-[11px] text-accent">
+                      <HelpCircle size={11} /> condicional
                     </span>
+                  ) : (
+                    future && (
+                      <span className="rounded bg-warning/15 px-1.5 py-0.5 text-[11px] text-warning">
+                        agendado
+                      </span>
+                    )
                   )}
                   <span
                     className={cn(
@@ -225,13 +260,22 @@ export function ProjectDetailPage() {
                   >
                     {formatCurrency(pay.amount_cents)}
                   </span>
-                  <button
-                    onClick={() => setEditingPayment(pay)}
-                    aria-label="Editar cobrança"
-                    className="shrink-0 rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/5 hover:text-accent"
-                  >
-                    <Pencil size={15} />
-                  </button>
+                  <div className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      onClick={() => setEditingPayment(pay)}
+                      aria-label="Editar cobrança"
+                      className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/5 hover:text-accent"
+                    >
+                      <Pencil size={15} />
+                    </button>
+                    <button
+                      onClick={() => onDeletePayment(pay)}
+                      aria-label="Excluir cobrança"
+                      className="rounded-lg p-1.5 text-zinc-600 opacity-0 transition hover:text-danger group-hover:opacity-100"
+                    >
+                      <Trash2 size={15} />
+                    </button>
+                  </div>
                 </div>
               );
             })}
@@ -250,7 +294,19 @@ export function ProjectDetailPage() {
         onClose={() => setEditingPayment(null)}
         payment={editingPayment}
         clientId={clientId}
+        clientName={clientName}
+        projectTitle={p.title}
         label={editingPayment ? paymentLabel(editingPayment) : ""}
+      />
+
+      <AddPaymentModal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        clientId={clientId}
+        clientName={clientName}
+        projectId={p.id}
+        projectTitle={p.title}
+        nextSeq={nextSeq}
       />
     </div>
   );

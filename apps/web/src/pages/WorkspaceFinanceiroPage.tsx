@@ -51,21 +51,27 @@ function Kpi({
 interface ReceivableRow {
   id: string;
   label: string;
-  date: string; // YYYY-MM-DD
+  date: string | null; // null = condicional (sem data)
   amount: number;
   scheduled: boolean;
 }
 
 function ReceivableItem({ row }: { row: ReceivableRow }) {
+  const conditional = row.date == null;
   return (
     <div className="flex items-center justify-between gap-3 py-3">
       <div className="min-w-0">
         <p className="truncate text-sm text-zinc-200">{row.label}</p>
         <p className="flex items-center gap-2 text-xs text-zinc-500">
-          {formatDateBR(row.date)}
-          {row.scheduled && (
+          {conditional ? "Sem data · condicional" : formatDateBR(row.date!)}
+          {row.scheduled && !conditional && (
             <span className="rounded bg-warning/15 px-1.5 py-0.5 text-warning">
               agendado
+            </span>
+          )}
+          {conditional && (
+            <span className="rounded bg-accent/10 px-1.5 py-0.5 text-accent">
+              condicional
             </span>
           )}
         </p>
@@ -110,14 +116,15 @@ export function WorkspaceFinanceiroPage() {
         : null;
       const who = companyName ? `${clientName} (${companyName})` : clientName;
       const kind =
-        p.kind === "entrada" ? "Entrada" : `Parcela ${p.seq}`;
+        p.note?.trim() ||
+        (p.kind === "entrada" ? "Entrada" : `Parcela ${p.seq}`);
       return `${who} · ${project?.title ?? "Projeto"} · ${kind}`;
     };
 
     const rows: (ReceivableRow & { realized: boolean })[] = (
       payments.data ?? []
     ).map((p: ProjectPayment) => {
-      const realized = p.paid || p.due_on <= today;
+      const realized = p.paid || (p.due_on != null && p.due_on <= today);
       return {
         id: p.id,
         label: label(p),
@@ -128,13 +135,14 @@ export function WorkspaceFinanceiroPage() {
       };
     });
 
+    // Condicionais (sem data) vão para o fim da lista de agendados.
     return {
       scheduled: rows
         .filter((r) => !r.realized)
-        .sort((a, b) => a.date.localeCompare(b.date)),
+        .sort((a, b) => (a.date ?? "9999").localeCompare(b.date ?? "9999")),
       received: rows
         .filter((r) => r.realized)
-        .sort((a, b) => b.date.localeCompare(a.date)),
+        .sort((a, b) => (b.date ?? "").localeCompare(a.date ?? "")),
     };
   }, [payments.data, projects.data, clients.data, companies.data]);
 

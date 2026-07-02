@@ -149,7 +149,7 @@ export function CrmPage() {
     );
     const paidByProject = new Map<string, number>();
     for (const p of payments.data ?? []) {
-      if (!(p.paid || p.due_on <= today)) continue;
+      if (!(p.paid || (p.due_on != null && p.due_on <= today))) continue;
       paidByProject.set(
         p.project_id,
         (paidByProject.get(p.project_id) ?? 0) + p.amount_cents,
