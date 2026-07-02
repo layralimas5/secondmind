@@ -1,5 +1,5 @@
-import type Anthropic from "@anthropic-ai/sdk";
-import { anthropic, CHAT_MODEL } from "./anthropic.js";
+import type OpenAI from "openai";
+import { ai, CHAT_MODEL } from "./ai.js";
 import { supabaseAdmin } from "./supabase.js";
 
 export interface ChatTurn {
@@ -168,44 +168,53 @@ async function searchTasks(userId: string, query: string): Promise<string> {
     .join("\n");
 }
 
-const TOOLS: Anthropic.Tool[] = [
+const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
-    name: "get_overview",
-    description:
-      "Retorna um panorama atual do usuário: tarefas pendentes (hoje/atrasadas), agenda dos próximos 7 dias, resumo financeiro do mês, lançamentos agendados e clientes. Use no início para ter contexto.",
-    input_schema: { type: "object", properties: {} },
-  },
-  {
-    name: "search_tasks",
-    description: "Busca tarefas por texto no título.",
-    input_schema: {
-      type: "object",
-      properties: {
-        query: { type: "string", description: "Texto a buscar no título." },
-      },
-      required: ["query"],
+    type: "function",
+    function: {
+      name: "get_overview",
+      description:
+        "Retorna um panorama atual do usuário: tarefas pendentes (hoje/atrasadas), agenda dos próximos 7 dias, resumo financeiro do mês, lançamentos agendados e clientes. Use no início para ter contexto.",
+      parameters: { type: "object", properties: {} },
     },
   },
   {
-    name: "propose_task",
-    description:
-      "Propõe criar uma nova tarefa. NÃO cria de fato — a proposta é mostrada ao usuário para ele confirmar na interface. Use quando o usuário pedir para criar/agendar algo ou quando fizer sentido sugerir.",
-    input_schema: {
-      type: "object",
-      properties: {
-        title: { type: "string", description: "Título da tarefa." },
-        description: { type: "string", description: "Detalhes (opcional)." },
-        priority: {
-          type: "string",
-          enum: ["low", "medium", "high", "urgent"],
-          description: "Prioridade (opcional).",
+    type: "function",
+    function: {
+      name: "search_tasks",
+      description: "Busca tarefas por texto no título.",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string", description: "Texto a buscar no título." },
         },
-        due_date: {
-          type: "string",
-          description: "Prazo em YYYY-MM-DD (opcional).",
-        },
+        required: ["query"],
       },
-      required: ["title"],
+    },
+  },
+  {
+    type: "function",
+    function: {
+      name: "propose_task",
+      description:
+        "Propõe criar uma nova tarefa. NÃO cria de fato — a proposta é mostrada ao usuário para confirmar na interface. Use quando o usuário pedir para criar/agendar algo ou quando fizer sentido sugerir.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: { type: "string", description: "Título da tarefa." },
+          description: { type: "string", description: "Detalhes (opcional)." },
+          priority: {
+            type: "string",
+            enum: ["low", "medium", "high", "urgent"],
+            description: "Prioridade (opcional).",
+          },
+          due_date: {
+            type: "string",
+            description: "Prazo em YYYY-MM-DD (opcional).",
+          },
+        },
+        required: ["title"],
+      },
     },
   },
 ];
@@ -215,13 +224,12 @@ Você tem acesso, via ferramentas, aos dados reais dela: tarefas, agenda, financ
 
 Diretrizes:
 - Fale em português do Brasil, de forma direta, calorosa e objetiva.
-- Comece consultando get_overview quando a pergunta depender do estado atual dela.
+- Sempre que a pergunta depender do estado atual dela (tarefas, agenda, finanças, clientes), chame get_overview ANTES de responder.
 - Baseie-se APENAS nos dados retornados pelas ferramentas. Nunca invente tarefas, valores ou compromissos. Se não houver dado, diga que não encontrou.
 - Seja proativa: se notar tarefas atrasadas, pagamentos chegando ou conflitos de agenda, aponte com gentileza.
 - Para criar tarefas, use propose_task — isso NÃO cria nada sozinho, apenas propõe para a Layra confirmar. Nunca afirme que criou algo; diga que deixou a proposta para ela confirmar.
-- Responda de forma concisa. Sem preâmbulos como "Claro!" ou "Aqui está". Vá direto ao ponto, use listas curtas quando ajudar.`;
+- Responda de forma concisa, sem preâmbulos. Use listas curtas quando ajudar.`;
 
-/** Executa uma ferramenta e retorna o texto de resultado + coleta propostas. */
 async function runTool(
   userId: string,
   name: string,
@@ -245,57 +253,53 @@ async function runTool(
   return `Ferramenta desconhecida: ${name}`;
 }
 
-/** Roda o assistente com o histórico de conversa e devolve resposta + propostas. */
+/** Roda o assistente com o histórico e devolve resposta + propostas. */
 export async function runAssistant(
   userId: string,
   history: ChatTurn[],
 ): Promise<AssistantResult> {
-  if (!anthropic) throw new Error("Assistente não configurado.");
+  if (!ai) throw new Error("Assistente não configurado.");
 
-  const messages: Anthropic.MessageParam[] = history.map((h) => ({
-    role: h.role,
-    content: h.content,
-  }));
+  const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
+    { role: "system", content: SYSTEM_PROMPT },
+    ...history.map((h) => ({ role: h.role, content: h.content })),
+  ];
   const proposals: TaskProposal[] = [];
 
   for (let i = 0; i < 6; i++) {
-    const response = await anthropic.messages.create({
+    const res = await ai.chat.completions.create({
       model: CHAT_MODEL,
-      max_tokens: 2048,
-      system: SYSTEM_PROMPT,
+      max_tokens: 1024,
+      temperature: 0.3,
       tools: TOOLS,
+      tool_choice: "auto",
       messages,
     });
 
-    if (response.stop_reason === "tool_use") {
-      messages.push({ role: "assistant", content: response.content });
-      const results: Anthropic.ToolResultBlockParam[] = [];
-      for (const block of response.content) {
-        if (block.type === "tool_use") {
-          const text = await runTool(
-            userId,
-            block.name,
-            (block.input ?? {}) as Record<string, unknown>,
-            proposals,
-          );
-          results.push({
-            type: "tool_result",
-            tool_use_id: block.id,
-            content: text,
-          });
+    const msg = res.choices[0]?.message;
+    if (!msg) break;
+
+    if (msg.tool_calls && msg.tool_calls.length > 0) {
+      messages.push({
+        role: "assistant",
+        content: msg.content ?? "",
+        tool_calls: msg.tool_calls,
+      });
+      for (const call of msg.tool_calls) {
+        if (call.type !== "function") continue;
+        let args: Record<string, unknown> = {};
+        try {
+          args = JSON.parse(call.function.arguments || "{}");
+        } catch {
+          /* argumentos inválidos → objeto vazio */
         }
+        const text = await runTool(userId, call.function.name, args, proposals);
+        messages.push({ role: "tool", tool_call_id: call.id, content: text });
       }
-      messages.push({ role: "user", content: results });
       continue;
     }
 
-    // Turno final: junta os blocos de texto.
-    const reply = response.content
-      .filter((b): b is Anthropic.TextBlock => b.type === "text")
-      .map((b) => b.text)
-      .join("\n")
-      .trim();
-    return { reply: reply || "(sem resposta)", proposals };
+    return { reply: (msg.content ?? "").trim() || "(sem resposta)", proposals };
   }
 
   return {

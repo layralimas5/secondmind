@@ -23,8 +23,12 @@ const EnvSchema = z.object({
     .url()
     .default("http://localhost:4000/auth/google/callback"),
 
-  // Anthropic (assistente IA): opcional. Sem isso, o assistente fica desabilitado.
-  ANTHROPIC_API_KEY: z.string().optional(),
+  // Assistente IA (compatível com o padrão OpenAI: Groq, Gemini, Ollama...).
+  // Sem AI_API_KEY o assistente fica desabilitado.
+  AI_API_KEY: z.string().optional(),
+  AI_BASE_URL: z.string().url().default("https://api.groq.com/openai/v1"),
+  AI_MODEL: z.string().default("llama-3.3-70b-versatile"),
+  AI_BRIEFING_MODEL: z.string().default("llama-3.1-8b-instant"),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -40,7 +44,7 @@ export const googleEnabled = Boolean(
   env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET,
 );
 
-export const assistantEnabled = Boolean(env.ANTHROPIC_API_KEY);
+export const assistantEnabled = Boolean(env.AI_API_KEY);
 
 // HTTPS local via mkcert: carrega os certificados de /certs se existirem.
 const certPath = resolve(process.cwd(), "../../certs/dev-cert.pem");
