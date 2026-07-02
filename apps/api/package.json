@@ -17,11 +17,13 @@
     "dotenv": "^16.4.7",
     "fastify": "^5.2.1",
     "googleapis": "^144.0.0",
+    "node-notifier": "^10.0.1",
     "pino-pretty": "^13.0.0",
     "zod": "^3.24.1"
   },
   "devDependencies": {
     "@types/node": "^22.10.7",
+    "@types/node-notifier": "^8.0.5",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3"
   }

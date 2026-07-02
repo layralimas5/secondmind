@@ -6,4 +6,5 @@ export * from "./routine.js";
 export * from "./finance.js";
 export * from "./calendar.js";
 export * from "./note.js";
+export * from "./notification.js";
 export * from "./api.js";

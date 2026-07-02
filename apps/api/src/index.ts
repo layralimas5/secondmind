@@ -1,5 +1,6 @@
 import { buildServer } from "./server.js";
 import { env, googleEnabled } from "./env.js";
+import { startNotifier } from "./notifier.js";
 
 const app = buildServer();
 
@@ -12,6 +13,7 @@ app
         ? "Google Calendar: habilitado"
         : "Google Calendar: desabilitado (configure o .env)",
     );
+    startNotifier(app.log);
   })
   .catch((err) => {
     app.log.error(err);

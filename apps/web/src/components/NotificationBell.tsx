@@ -98,7 +98,7 @@ export function NotificationBell() {
                           <p className="mt-0.5 text-xs text-zinc-400">{n.body}</p>
                         )}
                         <p className="mt-1 text-[11px] text-zinc-600">
-                          {formatDayLabel(n.createdAt)} · {formatTime(n.createdAt)}
+                          {formatDayLabel(n.created_at)} · {formatTime(n.created_at)}
                         </p>
                       </div>
                     </li>

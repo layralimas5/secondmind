@@ -1,12 +1,12 @@
 import { useMemo, useState } from "react";
-import { Link } from "react-router-dom";
-import { AnimatePresence, motion } from "framer-motion";
+import { useNavigate } from "react-router-dom";
+import { motion } from "framer-motion";
 import {
   Banknote,
   Building2,
-  ChevronRight,
   CreditCard,
   FolderKanban,
+  GripVertical,
   User,
 } from "lucide-react";
 import {
@@ -17,17 +17,13 @@ import {
   type Project,
   type ProjectStatus,
 } from "@secondmind/shared";
-import {
-  PageHeader,
-  SectionCard,
-  EmptyState,
-  Spinner,
-} from "@/components/ui";
+import { PageHeader, Spinner } from "@/components/ui";
 import { ModulePlaceholder } from "@/components/ModulePlaceholder";
 import {
   useAllProjects,
   useAllPayments,
   useAllCompanies,
+  useUpdateProject,
 } from "@/hooks/useProjects";
 import { useClients } from "@/hooks/useClients";
 import { formatCurrency, todayISO } from "@/lib/format";
@@ -48,18 +44,11 @@ export function ProjetosPage() {
   );
 }
 
-const STATUS_FILTERS: { value: "all" | ProjectStatus; label: string }[] = [
-  { value: "all", label: "Todos" },
-  { value: "open", label: "Em andamento" },
-  { value: "done", label: "Concluídos" },
-  { value: "canceled", label: "Cancelados" },
+const COLUMNS: { status: ProjectStatus; label: string; accent: string }[] = [
+  { status: "open", label: "Em andamento", accent: "text-accent" },
+  { status: "done", label: "Concluídos", accent: "text-success" },
+  { status: "canceled", label: "Cancelados", accent: "text-zinc-400" },
 ];
-
-const STATUS_TONE: Record<ProjectStatus, string> = {
-  open: "bg-accent/15 text-accent",
-  done: "bg-success/15 text-success",
-  canceled: "bg-white/5 text-zinc-400",
-};
 
 interface ProjectRow {
   project: Project;
@@ -70,77 +59,71 @@ interface ProjectRow {
   pct: number;
 }
 
-function ProjectListItem({ row }: { row: ProjectRow }) {
+function KanbanCard({
+  row,
+  onOpen,
+  onDragStart,
+}: {
+  row: ProjectRow;
+  onOpen: () => void;
+  onDragStart: () => void;
+}) {
   const { project: p } = row;
   return (
     <motion.div
       layout
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0 }}
+      draggable
+      onDragStart={onDragStart}
+      onClick={onOpen}
+      className="group cursor-pointer rounded-xl border border-white/5 bg-white/[0.03] p-3 transition-colors hover:border-white/15"
     >
-      <Link
-        to={`/workspace/projetos/${p.id}`}
-        className="group flex flex-col gap-3 rounded-xl border border-white/5 bg-white/[0.02] p-4 transition-colors hover:border-white/10 sm:flex-row sm:items-center"
-      >
+      <div className="flex items-start gap-2">
+        <GripVertical
+          size={14}
+          className="mt-0.5 shrink-0 text-zinc-600 group-hover:text-zinc-400"
+        />
         <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="truncate font-medium text-zinc-100 group-hover:text-white">
-              {p.title}
-            </h3>
-            <span
-              className={cn(
-                "rounded-full px-2 py-0.5 text-[11px] font-medium",
-                STATUS_TONE[p.status],
-              )}
-            >
-              {PROJECT_STATUS_LABELS[p.status]}
-            </span>
-            <span className="flex items-center gap-1 rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
-              {p.payment_method === "credito" ? (
-                <CreditCard size={11} />
-              ) : (
-                <Banknote size={11} />
-              )}
-              {PAYMENT_METHOD_LABELS[p.payment_method]}
-            </span>
-          </div>
-          <div className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-zinc-500">
+          <p className="truncate text-sm font-medium text-zinc-100">
+            {p.title}
+          </p>
+          <div className="mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-zinc-500">
             <span className="flex items-center gap-1">
-              <User size={12} /> {row.clientName}
+              <User size={11} /> {row.clientName}
             </span>
             {row.companyName && (
               <span className="flex items-center gap-1">
-                <Building2 size={12} /> {row.companyName}
+                <Building2 size={11} /> {row.companyName}
               </span>
             )}
           </div>
-        </div>
-
-        {/* Progresso financeiro */}
-        <div className="w-full sm:w-56">
-          <div className="mb-1 flex items-center justify-between text-xs">
-            <span className="text-zinc-500">
-              <span className="font-medium text-success">
-                {formatCurrency(row.received)}
-              </span>{" "}
-              / {formatCurrency(row.total)}
-            </span>
-            <span className="font-medium text-zinc-300">{row.pct}%</span>
+          <div className="mt-2 flex items-center gap-1 text-[11px] text-zinc-500">
+            {p.payment_method === "credito" ? (
+              <CreditCard size={11} />
+            ) : (
+              <Banknote size={11} />
+            )}
+            {PAYMENT_METHOD_LABELS[p.payment_method]}
           </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
-            <div
-              className="h-full rounded-full bg-accent"
-              style={{ width: `${row.pct}%` }}
-            />
+          {/* Progresso */}
+          <div className="mt-2">
+            <div className="mb-1 flex items-center justify-between text-[11px]">
+              <span className="text-zinc-500">
+                <span className="font-medium text-success">
+                  {formatCurrency(row.received)}
+                </span>{" "}
+                / {formatCurrency(row.total)}
+              </span>
+              <span className="font-medium text-zinc-400">{row.pct}%</span>
+            </div>
+            <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
+              <div
+                className="h-full rounded-full bg-accent"
+                style={{ width: `${row.pct}%` }}
+              />
+            </div>
           </div>
         </div>
-
-        <ChevronRight
-          size={16}
-          className="hidden shrink-0 text-zinc-600 group-hover:text-accent sm:block"
-        />
-      </Link>
+      </div>
     </motion.div>
   );
 }
@@ -150,8 +133,11 @@ export function CrmPage() {
   const payments = useAllPayments();
   const clients = useClients();
   const companies = useAllCompanies();
+  const updateProject = useUpdateProject();
+  const navigate = useNavigate();
 
-  const [filter, setFilter] = useState<"all" | ProjectStatus>("all");
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [overColumn, setOverColumn] = useState<ProjectStatus | null>(null);
 
   const rows = useMemo<ProjectRow[]>(() => {
     const today = todayISO();
@@ -163,8 +149,7 @@ export function CrmPage() {
     );
     const paidByProject = new Map<string, number>();
     for (const p of payments.data ?? []) {
-      const realized: boolean = p.paid || p.due_on <= today;
-      if (!realized) continue;
+      if (!(p.paid || p.due_on <= today)) continue;
       paidByProject.set(
         p.project_id,
         (paidByProject.get(p.project_id) ?? 0) + p.amount_cents,
@@ -188,20 +173,25 @@ export function CrmPage() {
     });
   }, [projects.data, payments.data, clients.data, companies.data]);
 
-  const filtered = useMemo(
-    () =>
-      filter === "all"
-        ? rows
-        : rows.filter((r) => r.project.status === filter),
-    [rows, filter],
-  );
-
-  const kpis = useMemo(() => {
-    const total = rows.reduce((s, r) => s + r.total, 0);
-    const received = rows.reduce((s, r) => s + r.received, 0);
-    const open = rows.filter((r) => r.project.status === "open").length;
-    return { count: rows.length, open, total, received };
+  const byStatus = useMemo(() => {
+    const map: Record<ProjectStatus, ProjectRow[]> = {
+      open: [],
+      done: [],
+      canceled: [],
+    };
+    for (const r of rows) map[r.project.status].push(r);
+    return map;
   }, [rows]);
+
+  function moveTo(status: ProjectStatus) {
+    setOverColumn(null);
+    const id = draggingId;
+    setDraggingId(null);
+    if (!id) return;
+    const row = rows.find((r) => r.project.id === id);
+    if (!row || row.project.status === status) return;
+    updateProject.mutate({ id, patch: { status } });
+  }
 
   const isLoading =
     projects.isLoading || payments.isLoading || clients.isLoading;
@@ -210,76 +200,73 @@ export function CrmPage() {
     <div className="space-y-6">
       <PageHeader
         title="CRM"
-        subtitle="Todos os projetos e o andamento de cada cliente."
+        subtitle="Quadro dos seus projetos — arraste os cards para mudar o status."
       />
-
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-        <SectionCard className="!p-4">
-          <p className="text-xs text-zinc-500">Projetos</p>
-          <p className="text-xl font-semibold text-white">{kpis.count}</p>
-        </SectionCard>
-        <SectionCard className="!p-4">
-          <p className="text-xs text-zinc-500">Em andamento</p>
-          <p className="text-xl font-semibold text-accent">{kpis.open}</p>
-        </SectionCard>
-        <SectionCard className="!p-4">
-          <p className="text-xs text-zinc-500">Faturado</p>
-          <p className="text-xl font-semibold text-white">
-            {formatCurrency(kpis.total)}
-          </p>
-        </SectionCard>
-        <SectionCard className="!p-4">
-          <p className="text-xs text-zinc-500">Recebido</p>
-          <p className="text-xl font-semibold text-success">
-            {formatCurrency(kpis.received)}
-          </p>
-        </SectionCard>
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        {STATUS_FILTERS.map((f) => (
-          <button
-            key={f.value}
-            onClick={() => setFilter(f.value)}
-            className={cn(
-              "rounded-lg px-3 py-1.5 text-sm transition-colors",
-              filter === f.value
-                ? "bg-white/10 font-medium text-white"
-                : "text-zinc-400 hover:bg-white/5 hover:text-zinc-200",
-            )}
-          >
-            {f.label}
-          </button>
-        ))}
-      </div>
 
       {isLoading ? (
         <Spinner label="Carregando projetos..." />
-      ) : filtered.length === 0 ? (
-        <SectionCard>
-          <EmptyState
-            icon={<FolderKanban size={26} />}
-            title={
-              rows.length === 0
-                ? "Nenhum projeto ainda"
-                : "Nenhum projeto neste filtro"
-            }
-            hint={
-              rows.length === 0
-                ? "Crie projetos na ficha de um cliente — eles aparecem aqui."
-                : undefined
-            }
-          />
-        </SectionCard>
       ) : (
-        <motion.div layout className="flex flex-col gap-3">
-          <AnimatePresence>
-            {filtered.map((r) => (
-              <ProjectListItem key={r.project.id} row={r} />
-            ))}
-          </AnimatePresence>
-        </motion.div>
+        <div className="grid gap-4 lg:grid-cols-3">
+          {COLUMNS.map((col) => {
+            const list = byStatus[col.status];
+            const isOver = overColumn === col.status;
+            return (
+              <div
+                key={col.status}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (overColumn !== col.status) setOverColumn(col.status);
+                }}
+                onDragLeave={(e) => {
+                  if (!e.currentTarget.contains(e.relatedTarget as Node))
+                    setOverColumn((c) => (c === col.status ? null : c));
+                }}
+                onDrop={() => moveTo(col.status)}
+                className={cn(
+                  "flex flex-col rounded-2xl border p-3 transition-colors",
+                  isOver
+                    ? "border-accent/40 bg-accent/[0.04]"
+                    : "border-white/5 bg-white/[0.01]",
+                )}
+              >
+                <div className="mb-3 flex items-center justify-between px-1">
+                  <span className={cn("text-sm font-semibold", col.accent)}>
+                    {col.label}
+                  </span>
+                  <span className="grid h-5 min-w-5 place-items-center rounded-full bg-white/5 px-1.5 text-[11px] text-zinc-400">
+                    {list.length}
+                  </span>
+                </div>
+
+                <div className="flex min-h-24 flex-col gap-2">
+                  {list.length === 0 ? (
+                    <p className="px-1 py-6 text-center text-xs text-zinc-600">
+                      {isOver ? "Solte aqui" : "Nenhum projeto"}
+                    </p>
+                  ) : (
+                    list.map((r) => (
+                      <KanbanCard
+                        key={r.project.id}
+                        row={r}
+                        onOpen={() =>
+                          navigate(`/workspace/projetos/${r.project.id}`)
+                        }
+                        onDragStart={() => setDraggingId(r.project.id)}
+                      />
+                    ))
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
+
+      <p className="text-center text-[11px] text-zinc-600">
+        {PROJECT_STATUS_LABELS.open} · {PROJECT_STATUS_LABELS.done} ·{" "}
+        {PROJECT_STATUS_LABELS.canceled} — arraste entre as colunas para
+        atualizar.
+      </p>
     </div>
   );
 }
