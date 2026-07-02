@@ -193,7 +193,7 @@ export function ApisPage() {
             </div>
           ) : (
             <p className="text-xs text-zinc-500">
-              Requer ANTHROPIC_API_KEY no .env do servidor.
+              Requer AI_API_KEY no .env do servidor (Groq, gratuito).
             </p>
           )}
         </IntegrationCard>
