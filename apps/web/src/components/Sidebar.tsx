@@ -17,6 +17,7 @@ type Item = Leaf | Group;
 
 const NAV: Item[] = [
   { kind: "link", to: "/", label: "Dashboard", end: true },
+  { kind: "link", to: "/assistente", label: "Assistente" },
   { kind: "link", to: "/agenda", label: "Agenda" },
   { kind: "link", to: "/tarefas", label: "Tarefas" },
   { kind: "link", to: "/financeiro", label: "Financeiro pessoal" },

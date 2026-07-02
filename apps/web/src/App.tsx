@@ -5,6 +5,7 @@ import { AppShell } from "@/components/AppShell";
 import { Spinner } from "@/components/ui";
 import { LoginPage } from "@/pages/LoginPage";
 import { DashboardPage } from "@/pages/DashboardPage";
+import { AssistantPage } from "@/pages/AssistantPage";
 import { AgendaPage } from "@/pages/AgendaPage";
 import { TasksPage } from "@/pages/TasksPage";
 import { FinancePage } from "@/pages/FinancePage";
@@ -44,6 +45,7 @@ export function App() {
       <AppShell>
         <Routes>
           <Route path="/" element={<DashboardPage />} />
+          <Route path="/assistente" element={<AssistantPage />} />
           <Route path="/agenda" element={<AgendaPage />} />
           <Route path="/tarefas" element={<TasksPage />} />
           <Route path="/tasks" element={<Navigate to="/tarefas" replace />} />

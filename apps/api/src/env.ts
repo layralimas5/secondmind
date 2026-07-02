@@ -22,6 +22,9 @@ const EnvSchema = z.object({
     .string()
     .url()
     .default("http://localhost:4000/auth/google/callback"),
+
+  // Anthropic (assistente IA): opcional. Sem isso, o assistente fica desabilitado.
+  ANTHROPIC_API_KEY: z.string().optional(),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -36,6 +39,8 @@ export const env = parsed.data;
 export const googleEnabled = Boolean(
   env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET,
 );
+
+export const assistantEnabled = Boolean(env.ANTHROPIC_API_KEY);
 
 // HTTPS local via mkcert: carrega os certificados de /certs se existirem.
 const certPath = resolve(process.cwd(), "../../certs/dev-cert.pem");

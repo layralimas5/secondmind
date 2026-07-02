@@ -3,6 +3,7 @@ import cors from "@fastify/cors";
 import { env, httpsOptions } from "./env.js";
 import { healthRoutes } from "./routes/health.js";
 import { googleRoutes } from "./routes/google.js";
+import { assistantRoutes } from "./routes/assistant.js";
 
 export function buildServer() {
   const options: Record<string, unknown> = {
@@ -34,6 +35,7 @@ export function buildServer() {
 
   app.register(healthRoutes);
   app.register(googleRoutes);
+  app.register(assistantRoutes);
 
   app.setErrorHandler(
     (error: Error & { statusCode?: number }, req, reply) => {

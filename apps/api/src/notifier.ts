@@ -1,6 +1,7 @@
 import notifier from "node-notifier";
 import type { FastifyBaseLogger } from "fastify";
 import { supabaseAdmin } from "./supabase.js";
+import { anthropic, BRIEFING_MODEL } from "./anthropic.js";
 
 const TICK_MS = 60_000; // varre a cada 1 minuto
 const EVENT_LEAD_MS = 15 * 60_000; // avisa 15 min antes do compromisso
@@ -203,13 +204,34 @@ async function buildBriefing(userId: string, today: string): Promise<string> {
         .lte("starts_at", `${today}T23:59:59`),
     ]);
 
-  const parts: string[] = [];
-  parts.push(
+  const template =
     `${tasksToday ?? 0} tarefa(s) para hoje` +
-      ((overdue ?? 0) > 0 ? ` e ${overdue} atrasada(s)` : ""),
-  );
-  parts.push(`${eventsToday ?? 0} compromisso(s) na agenda`);
-  return parts.join(" · ") + ".";
+    ((overdue ?? 0) > 0 ? ` e ${overdue} atrasada(s)` : "") +
+    ` · ${eventsToday ?? 0} compromisso(s) na agenda.`;
+
+  // Com IA: um resumo caloroso e natural. Sem IA (ou em falha): o template.
+  if (!anthropic) return template;
+  try {
+    const res = await anthropic.messages.create({
+      model: BRIEFING_MODEL,
+      max_tokens: 200,
+      system:
+        "Você é o assistente pessoal da Layra. Escreva um resumo matinal curto (1-2 frases), caloroso e direto, em português do Brasil. Sem saudação repetida (o título já diz 'Bom dia'). Baseie-se só nos números dados.",
+      messages: [
+        {
+          role: "user",
+          content: `Hoje: ${tasksToday ?? 0} tarefas para hoje, ${overdue ?? 0} atrasadas, ${eventsToday ?? 0} compromissos na agenda. Escreva o resumo do dia.`,
+        },
+      ],
+    });
+    const text = res.content
+      .map((b) => (b.type === "text" ? b.text : ""))
+      .join(" ")
+      .trim();
+    return text || template;
+  } catch {
+    return template;
+  }
 }
 
 /** Dispara toast nativo do Windows para as notificações ainda não entregues. */

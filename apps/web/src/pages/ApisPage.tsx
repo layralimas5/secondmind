@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
   CalendarDays,
@@ -168,13 +169,33 @@ export function ApisPage() {
         <IntegrationCard
           icon={<Sparkles size={20} />}
           name="Claude (Anthropic)"
-          description="Insights da sua segunda mente: resumos do dia, sugestões."
-          status={<StatusPill tone="soon" label="Em breve" />}
+          description="Assistente IA: chat com seus dados e resumo diário."
+          status={
+            health.data?.features?.assistant ? (
+              <StatusPill tone="ok" label="Conectado" />
+            ) : (
+              <StatusPill tone="idle" label="Desconectado" />
+            )
+          }
         >
-          <p className="text-xs text-zinc-500">
-            Em breve você poderá conectar sua chave da Anthropic para gerar
-            resumos e insights automáticos sobre agenda, tasks e finanças.
-          </p>
+          {health.data?.features?.assistant ? (
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="flex items-center gap-1.5 text-xs text-zinc-500">
+                <CheckCircle2 size={13} className="text-success" />
+                Assistente ativo · chat em Assistente
+              </p>
+              <Link
+                to="/assistente"
+                className="btn-ghost !py-1.5 text-xs"
+              >
+                Abrir assistente
+              </Link>
+            </div>
+          ) : (
+            <p className="text-xs text-zinc-500">
+              Requer ANTHROPIC_API_KEY no .env do servidor.
+            </p>
+          )}
         </IntegrationCard>
       </div>
     </div>
