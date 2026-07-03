@@ -232,10 +232,18 @@ export function AgendaPage() {
                           openEdit(ev);
                         }}
                         title={ev.title}
-                        className="flex items-center gap-1 truncate rounded bg-accent/15 px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/25"
+                        className={cn(
+                          "flex items-center gap-1 truncate rounded px-1.5 py-0.5 text-[11px] transition hover:brightness-125",
+                          !ev.color && "bg-accent/15 text-accent",
+                        )}
+                        style={
+                          ev.color
+                            ? { backgroundColor: `${ev.color}26`, color: ev.color }
+                            : undefined
+                        }
                       >
                         {!ev.all_day && (
-                          <span className="shrink-0 text-[10px] text-accent/70">
+                          <span className="shrink-0 text-[10px] opacity-70">
                             {formatTime(ev.starts_at)}
                           </span>
                         )}

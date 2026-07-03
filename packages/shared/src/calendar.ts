@@ -27,6 +27,7 @@ export const CalendarEventSchema = z.object({
   ends_at: z.string().datetime({ offset: true }),
   all_day: z.boolean().default(false),
   html_link: z.string().url().nullable().default(null),
+  color: z.string().nullable().default(null),
   created_at: z.string().datetime({ offset: true }),
   updated_at: z.string().datetime({ offset: true }),
 });
@@ -48,6 +49,11 @@ export const CreateCalendarEventSchema = z
     starts_at: z.string().datetime({ offset: true }),
     ends_at: z.string().datetime({ offset: true }),
     all_day: z.boolean().optional().default(false),
+    color: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .nullable()
+      .optional(),
   })
   .refine((v) => new Date(v.ends_at) >= new Date(v.starts_at), {
     message: "O fim deve ser depois do início.",
@@ -64,6 +70,11 @@ export const UpdateCalendarEventSchema = z.object({
   starts_at: z.string().datetime({ offset: true }).optional(),
   ends_at: z.string().datetime({ offset: true }).optional(),
   all_day: z.boolean().optional(),
+  color: z
+    .string()
+    .regex(/^#[0-9a-fA-F]{6}$/)
+    .nullable()
+    .optional(),
 });
 export type UpdateCalendarEventInput = z.infer<
   typeof UpdateCalendarEventSchema

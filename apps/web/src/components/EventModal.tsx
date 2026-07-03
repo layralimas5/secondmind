@@ -1,12 +1,26 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { format } from "date-fns";
+import { Check } from "lucide-react";
 import type { CalendarEvent } from "@secondmind/shared";
 import { Modal } from "./Modal";
 import { useCreateEvent, useUpdateEvent } from "@/hooks/useEvents";
+import { cn } from "@/lib/cn";
 
 function isoFrom(date: string, time: string): string {
   return new Date(`${date}T${time}:00`).toISOString();
 }
+
+// Paleta por prioridade/tipo — a cor pinta o evento na agenda.
+export const EVENT_COLORS: { value: string; label: string }[] = [
+  { value: "#ef4444", label: "Urgente" },
+  { value: "#f59e0b", label: "Alta" },
+  { value: "#eab308", label: "Atenção" },
+  { value: "#22c55e", label: "Tranquilo" },
+  { value: "#3b82f6", label: "Trabalho" },
+  { value: "#a855f7", label: "Pessoal" },
+  { value: "#ec4899", label: "Especial" },
+  { value: "#c8a24a", label: "Padrão" },
+];
 
 export function EventModal({
   open,
@@ -30,6 +44,7 @@ export function EventModal({
   const [endTime, setEndTime] = useState("10:00");
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
+  const [color, setColor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -45,6 +60,7 @@ export function EventModal({
       setEndTime(format(end, "HH:mm"));
       setLocation(initial.location ?? "");
       setDescription(initial.description ?? "");
+      setColor(initial.color ?? null);
     } else {
       setTitle("");
       setAllDay(false);
@@ -53,6 +69,7 @@ export function EventModal({
       setEndTime("10:00");
       setLocation("");
       setDescription("");
+      setColor(null);
     }
   }, [open, initial]);
 
@@ -81,6 +98,7 @@ export function EventModal({
       starts_at,
       ends_at,
       all_day: allDay,
+      color,
     };
     try {
       if (initial) {
@@ -182,6 +200,39 @@ export function EventModal({
             value={location}
             onChange={(e) => setLocation(e.target.value)}
           />
+        </div>
+
+        <div>
+          <span className="label">Cor (prioridade)</span>
+          <div className="flex flex-wrap items-center gap-2">
+            {EVENT_COLORS.map((c) => (
+              <button
+                key={c.value}
+                type="button"
+                onClick={() => setColor((cur) => (cur === c.value ? null : c.value))}
+                title={c.label}
+                aria-label={c.label}
+                className={cn(
+                  "grid h-7 w-7 place-items-center rounded-full transition-transform hover:scale-110",
+                  color === c.value && "ring-2 ring-white ring-offset-2 ring-offset-ink-950",
+                )}
+                style={{ backgroundColor: c.value }}
+              >
+                {color === c.value && (
+                  <Check size={14} className="text-ink-950" strokeWidth={3} />
+                )}
+              </button>
+            ))}
+            {color && (
+              <button
+                type="button"
+                onClick={() => setColor(null)}
+                className="text-[11px] text-zinc-500 hover:text-zinc-300"
+              >
+                limpar
+              </button>
+            )}
+          </div>
         </div>
 
         <div>

@@ -287,6 +287,7 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
           ends_at: new Date(input.ends_at).toISOString(),
           all_day: input.all_day,
           html_link: gEvent.htmlLink ?? null,
+          color: input.color ?? null,
         },
         { onConflict: "account_id,external_id" },
       )
@@ -384,6 +385,8 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
       if (patch.ends_at !== undefined)
         localPatch.ends_at = new Date(patch.ends_at).toISOString();
       if (patch.all_day !== undefined) localPatch.all_day = patch.all_day;
+      // Cor é só do app (não vai ao Google).
+      if (patch.color !== undefined) localPatch.color = patch.color ?? null;
 
       const { data: saved, error } = await supabaseAdmin
         .from("calendar_events")
