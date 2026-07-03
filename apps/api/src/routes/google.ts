@@ -295,6 +295,15 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
       } catch {
         /* se falhar, o sync automático (10 min) resolve depois */
       }
+      // Aplica a cor escolhida a TODAS as ocorrências da série (a cor é
+      // local — o Google não a fornece na sincronização).
+      if (input.color && gEvent.id) {
+        await supabaseAdmin
+          .from("calendar_events")
+          .update({ color: input.color })
+          .eq("user_id", user.id)
+          .eq("recurring_event_id", gEvent.id);
+      }
       return {
         id: gEvent.id ?? "",
         user_id: user.id,
@@ -375,6 +384,7 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
           starts_at: string;
           ends_at: string;
           all_day: boolean;
+          recurring_event_id: string | null;
         }>();
 
       if (!existing) {
@@ -443,6 +453,15 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
           .code(500)
           .send({ error: { code: "storage_failed", message: error.message } });
         return;
+      }
+
+      // Mudou a cor de um evento recorrente → pinta a série inteira.
+      if (patch.color !== undefined && existing.recurring_event_id) {
+        await supabaseAdmin
+          .from("calendar_events")
+          .update({ color: patch.color ?? null })
+          .eq("user_id", user.id)
+          .eq("recurring_event_id", existing.recurring_event_id);
       }
       return saved;
     },

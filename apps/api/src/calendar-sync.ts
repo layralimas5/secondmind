@@ -61,6 +61,32 @@ export async function syncCalendarForUser(userId: string): Promise<number> {
     .update({ last_synced_at: new Date().toISOString() })
     .eq("id", authed.accountId);
 
+  // Cor é local (o Google não a devolve). Propaga a cor de cada série para
+  // as ocorrências que chegaram sem cor, para elas ficarem coloridas também.
+  const { data: colored } = await supabaseAdmin
+    .from("calendar_events")
+    .select("recurring_event_id,color")
+    .eq("user_id", userId)
+    .not("recurring_event_id", "is", null)
+    .not("color", "is", null);
+  const seriesColor = new Map<string, string>();
+  for (const r of (colored ?? []) as {
+    recurring_event_id: string;
+    color: string;
+  }[]) {
+    if (!seriesColor.has(r.recurring_event_id)) {
+      seriesColor.set(r.recurring_event_id, r.color);
+    }
+  }
+  for (const [rid, color] of seriesColor) {
+    await supabaseAdmin
+      .from("calendar_events")
+      .update({ color })
+      .eq("user_id", userId)
+      .eq("recurring_event_id", rid)
+      .is("color", null);
+  }
+
   return rows.length;
 }
 
