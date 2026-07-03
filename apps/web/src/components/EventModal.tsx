@@ -12,10 +12,12 @@ export function EventModal({
   open,
   onClose,
   initial,
+  defaultDate,
 }: {
   open: boolean;
   onClose: () => void;
   initial?: CalendarEvent | null;
+  defaultDate?: string;
 }) {
   const create = useCreateEvent();
   const update = useUpdateEvent();
@@ -46,7 +48,7 @@ export function EventModal({
     } else {
       setTitle("");
       setAllDay(false);
-      setDate(format(new Date(), "yyyy-MM-dd"));
+      setDate(defaultDate ?? format(new Date(), "yyyy-MM-dd"));
       setStartTime("09:00");
       setEndTime("10:00");
       setLocation("");

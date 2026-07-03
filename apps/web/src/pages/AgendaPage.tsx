@@ -1,53 +1,78 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
-  CalendarDays,
-  MapPin,
+  addMonths,
+  eachDayOfInterval,
+  endOfMonth,
+  endOfWeek,
+  format,
+  isSameMonth,
+  isToday,
+  startOfMonth,
+  startOfWeek,
+} from "date-fns";
+import { ptBR } from "date-fns/locale";
+import {
   RefreshCw,
   Plug,
   Plus,
-  Pencil,
-  Trash2,
+  ChevronLeft,
+  ChevronRight,
   CheckCircle2,
 } from "lucide-react";
 import type { CalendarEvent } from "@secondmind/shared";
-import { PageHeader, SectionCard, Spinner, EmptyState } from "@/components/ui";
+import { PageHeader } from "@/components/ui";
 import {
-  useUpcomingEvents,
+  useEventsInRange,
   useGoogleStatus,
   useSyncCalendar,
-  useDeleteEvent,
   startGoogleConnect,
 } from "@/hooks/useEvents";
 import { EventModal } from "@/components/EventModal";
-import { formatDayLabel, formatTime } from "@/lib/format";
+import { formatTime, formatDayLabel } from "@/lib/format";
+import { cn } from "@/lib/cn";
+
+const WEEKDAYS = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+
+function dayKey(iso: string): string {
+  return format(new Date(iso), "yyyy-MM-dd");
+}
 
 export function AgendaPage() {
   const [params, setParams] = useSearchParams();
   const status = useGoogleStatus();
-  const events = useUpcomingEvents(30);
   const sync = useSyncCalendar();
-  const removeEvent = useDeleteEvent();
   const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [month, setMonth] = useState(() => startOfMonth(new Date()));
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
+  const [newDate, setNewDate] = useState<string>();
 
-  function openNew() {
-    setEditingEvent(null);
-    setModalOpen(true);
-  }
-  function openEdit(ev: CalendarEvent) {
-    setEditingEvent(ev);
-    setModalOpen(true);
-  }
-  function onDelete(ev: CalendarEvent) {
-    if (window.confirm(`Excluir "${ev.title}"? Também remove do Google.`)) {
-      removeEvent.mutate(ev.id);
+  // Intervalo da grade (semanas completas cobrindo o mês).
+  const gridStart = startOfWeek(startOfMonth(month), { weekStartsOn: 0 });
+  const gridEnd = endOfWeek(endOfMonth(month), { weekStartsOn: 0 });
+  const days = useMemo(
+    () => eachDayOfInterval({ start: gridStart, end: gridEnd }),
+    [gridStart, gridEnd],
+  );
+
+  const events = useEventsInRange(
+    gridStart.toISOString(),
+    new Date(gridEnd.getTime() + 86399000).toISOString(),
+  );
+
+  const byDay = useMemo(() => {
+    const map = new Map<string, CalendarEvent[]>();
+    for (const ev of events.data ?? []) {
+      const k = dayKey(ev.starts_at);
+      const arr = map.get(k) ?? [];
+      arr.push(ev);
+      map.set(k, arr);
     }
-  }
+    return map;
+  }, [events.data]);
 
-  // Mensagens vindas do redirect do OAuth
   useEffect(() => {
     if (params.get("google_connected")) {
       setNotice("Google Calendar conectado! Sincronizando...");
@@ -72,13 +97,23 @@ export function AgendaPage() {
     }
   }
 
+  function openNew(dateStr: string) {
+    setEditingEvent(null);
+    setNewDate(dateStr);
+    setModalOpen(true);
+  }
+  function openEdit(ev: CalendarEvent) {
+    setEditingEvent(ev);
+    setModalOpen(true);
+  }
+
   const connected = status.data?.connected ?? false;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageHeader
         title="Agenda"
-        subtitle="Seus eventos do Google Calendar, sincronizados."
+        subtitle="Seus compromissos, em visão de calendário."
         action={
           connected ? (
             <div className="flex items-center gap-2">
@@ -93,12 +128,19 @@ export function AgendaPage() {
                 />
                 {sync.isPending ? "Sincronizando..." : "Sincronizar"}
               </button>
-              <button className="btn-primary" onClick={openNew}>
+              <button
+                className="btn-primary"
+                onClick={() => openNew(format(new Date(), "yyyy-MM-dd"))}
+              >
                 <Plus size={16} /> Novo evento
               </button>
             </div>
           ) : (
-            <button className="btn-primary" onClick={connect} disabled={connecting}>
+            <button
+              className="btn-primary"
+              onClick={connect}
+              disabled={connecting}
+            >
               <Plug size={16} />
               {connecting ? "Abrindo..." : "Conectar Google"}
             </button>
@@ -112,90 +154,121 @@ export function AgendaPage() {
         </div>
       )}
 
-      {connected && (
+      {/* Barra do mês */}
+      <div className="flex items-center justify-between">
+        <h2 className="text-lg font-semibold capitalize text-white">
+          {format(month, "MMMM 'de' yyyy", { locale: ptBR })}
+        </h2>
+        <div className="flex items-center gap-1">
+          <button
+            onClick={() => setMonth((m) => addMonths(m, -1))}
+            aria-label="Mês anterior"
+            className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+          >
+            <ChevronLeft size={18} />
+          </button>
+          <button
+            onClick={() => setMonth(startOfMonth(new Date()))}
+            className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white"
+          >
+            Hoje
+          </button>
+          <button
+            onClick={() => setMonth((m) => addMonths(m, 1))}
+            aria-label="Próximo mês"
+            className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+          >
+            <ChevronRight size={18} />
+          </button>
+        </div>
+      </div>
+
+      {/* Calendário */}
+      <div className="overflow-x-auto">
+        <div className="min-w-[42rem]">
+          {/* Cabeçalho de dias da semana */}
+          <div className="grid grid-cols-7 border-b border-white/5 pb-2 text-center text-xs font-medium uppercase tracking-wide text-zinc-500">
+            {WEEKDAYS.map((d) => (
+              <div key={d}>{d}</div>
+            ))}
+          </div>
+
+          {/* Grade */}
+          <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl bg-white/5">
+            {days.map((day) => {
+              const key = format(day, "yyyy-MM-dd");
+              const inMonth = isSameMonth(day, month);
+              const today = isToday(day);
+              const dayEvents = byDay.get(key) ?? [];
+              return (
+                <button
+                  key={key}
+                  onClick={() => openNew(key)}
+                  className={cn(
+                    "flex min-h-[6.5rem] flex-col gap-1 p-1.5 text-left transition-colors",
+                    inMonth ? "bg-ink-950" : "bg-ink-950/40",
+                    "hover:bg-white/[0.03]",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "grid h-6 w-6 place-items-center rounded-full text-xs",
+                      today
+                        ? "bg-accent font-semibold text-ink-950"
+                        : inMonth
+                          ? "text-zinc-300"
+                          : "text-zinc-600",
+                    )}
+                  >
+                    {format(day, "d")}
+                  </span>
+
+                  <div className="flex flex-col gap-0.5">
+                    {dayEvents.slice(0, 3).map((ev) => (
+                      <span
+                        key={ev.id}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEdit(ev);
+                        }}
+                        title={ev.title}
+                        className="flex items-center gap-1 truncate rounded bg-accent/15 px-1.5 py-0.5 text-[11px] text-accent hover:bg-accent/25"
+                      >
+                        {!ev.all_day && (
+                          <span className="shrink-0 text-[10px] text-accent/70">
+                            {formatTime(ev.starts_at)}
+                          </span>
+                        )}
+                        <span className="truncate">{ev.title}</span>
+                      </span>
+                    ))}
+                    {dayEvents.length > 3 && (
+                      <span className="px-1 text-[10px] text-zinc-500">
+                        +{dayEvents.length - 3} mais
+                      </span>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {connected && status.data?.last_synced_at && (
         <p className="flex items-center gap-1.5 text-xs text-zinc-500">
           <CheckCircle2 size={13} className="text-success" />
-          Conectado como {status.data?.email ?? "conta Google"}
-          {status.data?.last_synced_at &&
-            ` · última sync ${formatDayLabel(status.data.last_synced_at)} ${formatTime(status.data.last_synced_at)}`}
+          {status.data?.email ?? "conta Google"} · última sync{" "}
+          {formatDayLabel(status.data.last_synced_at)}{" "}
+          {formatTime(status.data.last_synced_at)}
         </p>
       )}
-
-      <SectionCard title="Próximos 30 dias">
-        {events.isLoading ? (
-          <Spinner />
-        ) : (events.data ?? []).length === 0 ? (
-          <EmptyState
-            icon={<CalendarDays size={28} />}
-            title={connected ? "Nenhum evento por aqui" : "Conecte sua agenda"}
-            hint={
-              connected
-                ? "Clique em Sincronizar para buscar os eventos do Google."
-                : "Conecte o Google Calendar para ver seus eventos aqui."
-            }
-          />
-        ) : (
-          <ul className="flex flex-col">
-            {(events.data ?? []).map((ev) => (
-              <li
-                key={ev.id}
-                className="group flex items-start gap-4 border-b border-white/5 py-3 last:border-0"
-              >
-                <div className="w-16 shrink-0 text-right">
-                  <p className="text-sm font-medium text-zinc-200">
-                    {ev.all_day ? "Dia todo" : formatTime(ev.starts_at)}
-                  </p>
-                  <p className="text-[11px] uppercase text-zinc-600">
-                    {formatDayLabel(ev.starts_at)}
-                  </p>
-                </div>
-                <span className="mt-1 h-2 w-2 shrink-0 rounded-full bg-accent" />
-                <div className="min-w-0 flex-1">
-                  <a
-                    href={ev.html_link ?? undefined}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-sm font-medium text-zinc-100 hover:text-accent"
-                  >
-                    {ev.title}
-                  </a>
-                  {ev.location && (
-                    <p className="mt-0.5 flex items-center gap-1 text-xs text-zinc-500">
-                      <MapPin size={12} /> {ev.location}
-                    </p>
-                  )}
-                  {ev.description && (
-                    <p className="mt-1 line-clamp-2 text-xs text-zinc-600">
-                      {ev.description}
-                    </p>
-                  )}
-                </div>
-                <div className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity group-hover:opacity-100">
-                  <button
-                    onClick={() => openEdit(ev)}
-                    aria-label={`Editar ${ev.title}`}
-                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-white/5 hover:text-accent"
-                  >
-                    <Pencil size={15} />
-                  </button>
-                  <button
-                    onClick={() => onDelete(ev)}
-                    aria-label={`Excluir ${ev.title}`}
-                    className="rounded-lg p-1.5 text-zinc-500 transition hover:bg-danger/10 hover:text-danger"
-                  >
-                    <Trash2 size={15} />
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        )}
-      </SectionCard>
 
       <EventModal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         initial={editingEvent}
+        defaultDate={newDate}
       />
     </div>
   );

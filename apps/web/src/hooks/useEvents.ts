@@ -28,6 +28,23 @@ export function useUpcomingEvents(days = 7) {
   });
 }
 
+/** Eventos entre duas datas (para a visão de calendário do mês). */
+export function useEventsInRange(startISO: string, endISO: string) {
+  return useQuery({
+    queryKey: ["events", "range", startISO, endISO],
+    queryFn: async (): Promise<CalendarEvent[]> => {
+      const { data, error } = await supabase
+        .from("calendar_events")
+        .select("*")
+        .gte("starts_at", startISO)
+        .lte("starts_at", endISO)
+        .order("starts_at", { ascending: true });
+      if (error) throw error;
+      return data as CalendarEvent[];
+    },
+  });
+}
+
 export function useGoogleStatus() {
   return useQuery({
     queryKey: ["google", "status"],
