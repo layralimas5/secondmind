@@ -21,6 +21,11 @@ function addOneDay(dateStr: string): string {
   return d.toISOString().slice(0, 10);
 }
 
+// Fuso do servidor (= o do usuário, já que roda na máquina dele).
+// Necessário para o Google expandir eventos recorrentes.
+const TIME_ZONE =
+  Intl.DateTimeFormat().resolvedOptions().timeZone || "America/Sao_Paulo";
+
 /** Converte nossos campos para o corpo de evento do Google (start/end). */
 function toGoogleTiming(
   startsAt: string,
@@ -32,13 +37,21 @@ function toGoogleTiming(
     const endDate = endsAt.slice(0, 10);
     const last = endDate >= startDate ? endDate : startDate;
     return {
-      start: { date: startDate, dateTime: null },
-      end: { date: addOneDay(last), dateTime: null },
+      start: { date: startDate, dateTime: null, timeZone: TIME_ZONE },
+      end: { date: addOneDay(last), dateTime: null, timeZone: TIME_ZONE },
     };
   }
   return {
-    start: { dateTime: new Date(startsAt).toISOString(), date: null },
-    end: { dateTime: new Date(endsAt).toISOString(), date: null },
+    start: {
+      dateTime: new Date(startsAt).toISOString(),
+      date: null,
+      timeZone: TIME_ZONE,
+    },
+    end: {
+      dateTime: new Date(endsAt).toISOString(),
+      date: null,
+      timeZone: TIME_ZONE,
+    },
   };
 }
 
