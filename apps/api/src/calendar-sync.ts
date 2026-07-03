@@ -45,6 +45,7 @@ export async function syncCalendarForUser(userId: string): Promise<number> {
         ends_at: new Date(endsAt).toISOString(),
         all_day: allDay,
         html_link: e.htmlLink ?? null,
+        recurring_event_id: e.recurringEventId ?? null,
       };
     })
     .filter((r): r is NonNullable<typeof r> => r !== null);

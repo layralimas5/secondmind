@@ -28,6 +28,8 @@ export const CalendarEventSchema = z.object({
   all_day: z.boolean().default(false),
   html_link: z.string().url().nullable().default(null),
   color: z.string().nullable().default(null),
+  // Id do evento-mestre (série) no Google — presente quando é recorrente.
+  recurring_event_id: z.string().nullable().default(null),
   created_at: z.string().datetime({ offset: true }),
   updated_at: z.string().datetime({ offset: true }),
 });

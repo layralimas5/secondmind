@@ -287,6 +287,34 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
       },
     });
 
+    // Recorrente: NÃO guarda o evento-mestre (evitaria duplicar a 1ª
+    // ocorrência). O sync popula as ocorrências já expandidas.
+    if (input.recurrence?.length) {
+      try {
+        await syncCalendarForUser(user.id);
+      } catch {
+        /* se falhar, o sync automático (10 min) resolve depois */
+      }
+      return {
+        id: gEvent.id ?? "",
+        user_id: user.id,
+        account_id: authed.accountId,
+        provider: "google" as const,
+        external_id: gEvent.id ?? null,
+        title: input.title,
+        description: input.description ?? null,
+        location: input.location ?? null,
+        starts_at: new Date(input.starts_at).toISOString(),
+        ends_at: new Date(input.ends_at).toISOString(),
+        all_day: input.all_day,
+        html_link: gEvent.htmlLink ?? null,
+        color: input.color ?? null,
+        recurring_event_id: null,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+    }
+
     const { data: saved, error } = await supabaseAdmin
       .from("calendar_events")
       .upsert(
@@ -314,15 +342,6 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
         .code(500)
         .send({ error: { code: "storage_failed", message: error.message } });
       return;
-    }
-
-    // Recorrência: puxa as ocorrências já expandidas do Google pro cache.
-    if (input.recurrence?.length) {
-      try {
-        await syncCalendarForUser(user.id);
-      } catch {
-        /* se falhar, o sync automático (10 min) resolve depois */
-      }
     }
     return saved;
   });
@@ -430,7 +449,8 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
   );
 
   // ── Exclui um evento (remove no Google e no cache local) ──────
-  app.delete<{ Params: { id: string } }>(
+  // ?scope=all + evento recorrente → apaga a série inteira.
+  app.delete<{ Params: { id: string }; Querystring: { scope?: string } }>(
     "/calendar/events/:id",
     async (req, reply) => {
       const user = await requireUser(req, reply);
@@ -438,10 +458,14 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
 
       const { data: existing } = await supabaseAdmin
         .from("calendar_events")
-        .select("id,external_id")
+        .select("id,external_id,recurring_event_id")
         .eq("id", req.params.id)
         .eq("user_id", user.id)
-        .maybeSingle<{ id: string; external_id: string | null }>();
+        .maybeSingle<{
+          id: string;
+          external_id: string | null;
+          recurring_event_id: string | null;
+        }>();
 
       if (!existing) {
         reply.code(404).send({
@@ -451,21 +475,43 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
       }
 
       const authed = await getAuthedCalendar(user.id);
-      if (authed && existing.external_id) {
-        try {
-          await authed.calendar.events.delete({
-            calendarId: "primary",
-            eventId: existing.external_id,
-          });
-        } catch {
-          // Evento pode já ter sido removido no Google — segue removendo local.
-        }
-      }
+      const deleteAll =
+        req.query.scope === "all" && Boolean(existing.recurring_event_id);
 
-      await supabaseAdmin
-        .from("calendar_events")
-        .delete()
-        .eq("id", req.params.id);
+      if (deleteAll && existing.recurring_event_id) {
+        // Apaga a série inteira no Google (o evento-mestre).
+        if (authed) {
+          try {
+            await authed.calendar.events.delete({
+              calendarId: "primary",
+              eventId: existing.recurring_event_id,
+            });
+          } catch {
+            /* pode já ter sido removida — segue removendo local */
+          }
+        }
+        await supabaseAdmin
+          .from("calendar_events")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("recurring_event_id", existing.recurring_event_id);
+      } else {
+        // Apaga só esta ocorrência/evento.
+        if (authed && existing.external_id) {
+          try {
+            await authed.calendar.events.delete({
+              calendarId: "primary",
+              eventId: existing.external_id,
+            });
+          } catch {
+            /* pode já ter sido removido — segue removendo local */
+          }
+        }
+        await supabaseAdmin
+          .from("calendar_events")
+          .delete()
+          .eq("id", req.params.id);
+      }
 
       reply.code(204).send();
     },

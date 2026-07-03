@@ -1,9 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { format } from "date-fns";
-import { Check } from "lucide-react";
+import { Check, Trash2 } from "lucide-react";
 import type { CalendarEvent } from "@secondmind/shared";
 import { Modal } from "./Modal";
-import { useCreateEvent, useUpdateEvent } from "@/hooks/useEvents";
+import {
+  useCreateEvent,
+  useUpdateEvent,
+  useDeleteEvent,
+} from "@/hooks/useEvents";
 import { cn } from "@/lib/cn";
 
 function isoFrom(date: string, time: string): string {
@@ -71,7 +75,9 @@ export function EventModal({
 }) {
   const create = useCreateEvent();
   const update = useUpdateEvent();
+  const del = useDeleteEvent();
   const editing = Boolean(initial);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const [title, setTitle] = useState("");
   const [allDay, setAllDay] = useState(false);
@@ -89,6 +95,7 @@ export function EventModal({
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setConfirmingDelete(false);
     if (initial) {
       const start = new Date(initial.starts_at);
       const end = new Date(initial.ends_at);
@@ -155,6 +162,17 @@ export function EventModal({
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erro ao salvar.");
+    }
+  }
+
+  async function doDelete(scope: "single" | "all") {
+    if (!initial) return;
+    try {
+      await del.mutateAsync({ id: initial.id, scope });
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Erro ao excluir.");
+      setConfirmingDelete(false);
     }
   }
 
@@ -361,14 +379,75 @@ export function EventModal({
 
         {error && <p className="text-sm text-danger">{error}</p>}
 
-        <div className="flex justify-end gap-2 pt-1">
-          <button type="button" className="btn-ghost" onClick={onClose}>
-            Cancelar
-          </button>
-          <button type="submit" className="btn-primary" disabled={pending}>
-            {pending ? "Salvando..." : editing ? "Salvar" : "Criar evento"}
-          </button>
-        </div>
+        {confirmingDelete ? (
+          <div className="space-y-2 rounded-lg border border-danger/30 bg-danger/5 p-3">
+            <p className="text-sm text-zinc-200">
+              {initial?.recurring_event_id
+                ? "Este evento se repete. O que você quer excluir?"
+                : "Excluir este evento? Também remove do Google."}
+            </p>
+            <div className="flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => setConfirmingDelete(false)}
+              >
+                Cancelar
+              </button>
+              {initial?.recurring_event_id ? (
+                <>
+                  <button
+                    type="button"
+                    className="rounded-lg border border-danger/40 px-3 py-2 text-sm text-danger transition hover:bg-danger/10"
+                    disabled={del.isPending}
+                    onClick={() => doDelete("single")}
+                  >
+                    Somente este
+                  </button>
+                  <button
+                    type="button"
+                    className="rounded-lg bg-danger px-3 py-2 text-sm font-medium text-white transition hover:brightness-110"
+                    disabled={del.isPending}
+                    onClick={() => doDelete("all")}
+                  >
+                    Toda a série
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="rounded-lg bg-danger px-3 py-2 text-sm font-medium text-white transition hover:brightness-110"
+                  disabled={del.isPending}
+                  onClick={() => doDelete("single")}
+                >
+                  {del.isPending ? "Excluindo..." : "Excluir"}
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 pt-1">
+            {editing ? (
+              <button
+                type="button"
+                className="btn-ghost text-danger hover:bg-danger/10"
+                onClick={() => setConfirmingDelete(true)}
+              >
+                <Trash2 size={15} /> Excluir
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button type="button" className="btn-ghost" onClick={onClose}>
+                Cancelar
+              </button>
+              <button type="submit" className="btn-primary" disabled={pending}>
+                {pending ? "Salvando..." : editing ? "Salvar" : "Criar evento"}
+              </button>
+            </div>
+          </div>
+        )}
       </form>
     </Modal>
   );

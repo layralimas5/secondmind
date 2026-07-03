@@ -106,8 +106,11 @@ export function useUpdateEvent() {
 export function useDeleteEvent() {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) =>
-      apiFetch<void>(`/calendar/events/${id}`, { method: "DELETE" }),
+    mutationFn: ({ id, scope }: { id: string; scope?: "single" | "all" }) =>
+      apiFetch<void>(
+        `/calendar/events/${id}${scope === "all" ? "?scope=all" : ""}`,
+        { method: "DELETE" },
+      ),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
   });
 }
