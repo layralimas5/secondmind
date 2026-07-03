@@ -11,7 +11,9 @@ export async function apiFetch<T>(
   } = await supabase.auth.getSession();
 
   const headers = new Headers(init.headers);
-  headers.set("Content-Type", "application/json");
+  // Só declara JSON quando há corpo — senão o Fastify recusa "JSON vazio"
+  // em requisições sem body (DELETE, POST de sync, etc.).
+  if (init.body != null) headers.set("Content-Type", "application/json");
   if (session?.access_token) {
     headers.set("Authorization", `Bearer ${session.access_token}`);
   }
