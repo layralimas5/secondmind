@@ -12,6 +12,7 @@ import {
   createOAuthClient,
   getAuthedCalendar,
 } from "../google.js";
+import { syncCalendarForUser } from "../calendar-sync.js";
 
 /** Soma um dia a uma data YYYY-MM-DD (fim exclusivo do Google para all-day). */
 function addOneDay(dateStr: string): string {
@@ -269,6 +270,7 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
         description: input.description ?? undefined,
         location: input.location ?? undefined,
         ...toGoogleTiming(input.starts_at, input.ends_at, input.all_day),
+        ...(input.recurrence?.length ? { recurrence: input.recurrence } : {}),
       },
     });
 
@@ -299,6 +301,15 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
         .code(500)
         .send({ error: { code: "storage_failed", message: error.message } });
       return;
+    }
+
+    // Recorrência: puxa as ocorrências já expandidas do Google pro cache.
+    if (input.recurrence?.length) {
+      try {
+        await syncCalendarForUser(user.id);
+      } catch {
+        /* se falhar, o sync automático (10 min) resolve depois */
+      }
     }
     return saved;
   });

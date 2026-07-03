@@ -10,6 +10,42 @@ function isoFrom(date: string, time: string): string {
   return new Date(`${date}T${time}:00`).toISOString();
 }
 
+type Repeat = "none" | "daily" | "weekly" | "monthly";
+const REPEAT_LABELS: { value: Repeat; label: string }[] = [
+  { value: "none", label: "Não repetir" },
+  { value: "daily", label: "Todo dia" },
+  { value: "weekly", label: "Toda semana" },
+  { value: "monthly", label: "Todo mês" },
+];
+const WEEKDAY_CODES = ["SU", "MO", "TU", "WE", "TH", "FR", "SA"];
+const WEEKDAY_SHORT = ["D", "S", "T", "Q", "Q", "S", "S"];
+
+/** Monta a regra RRULE (recorrência) para o Google Calendar. */
+function buildRecurrence(
+  repeat: Repeat,
+  weekdays: Set<number>,
+  dateStr: string,
+  until: string,
+): string[] | undefined {
+  if (repeat === "none") return undefined;
+  const freq =
+    repeat === "daily" ? "DAILY" : repeat === "weekly" ? "WEEKLY" : "MONTHLY";
+  let rule = `RRULE:FREQ=${freq}`;
+  if (repeat === "weekly") {
+    const days = weekdays.size
+      ? [...weekdays]
+      : [new Date(`${dateStr}T12:00:00`).getDay()];
+    rule +=
+      ";BYDAY=" +
+      days
+        .sort((a, b) => a - b)
+        .map((d) => WEEKDAY_CODES[d])
+        .join(",");
+  }
+  if (until) rule += ";UNTIL=" + until.replace(/-/g, "") + "T235959Z";
+  return [rule];
+}
+
 // Paleta por prioridade/tipo — a cor pinta o evento na agenda.
 export const EVENT_COLORS: { value: string; label: string }[] = [
   { value: "#ef4444", label: "Urgente" },
@@ -45,6 +81,9 @@ export function EventModal({
   const [location, setLocation] = useState("");
   const [description, setDescription] = useState("");
   const [color, setColor] = useState<string | null>(null);
+  const [repeat, setRepeat] = useState<Repeat>("none");
+  const [weekdays, setWeekdays] = useState<Set<number>>(new Set());
+  const [until, setUntil] = useState("");
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -70,6 +109,9 @@ export function EventModal({
       setLocation("");
       setDescription("");
       setColor(null);
+      setRepeat("none");
+      setWeekdays(new Set());
+      setUntil("");
     }
   }, [open, initial]);
 
@@ -99,6 +141,10 @@ export function EventModal({
       ends_at,
       all_day: allDay,
       color,
+      // Recorrência só ao criar (editar recorrência é feito no Google).
+      recurrence: initial
+        ? undefined
+        : buildRecurrence(repeat, weekdays, date, until),
     };
     try {
       if (initial) {
@@ -188,6 +234,71 @@ export function EventModal({
             </>
           )}
         </div>
+
+        {!editing && (
+          <div className="space-y-2">
+            <label className="label" htmlFor="ev-repeat">
+              Repetir
+            </label>
+            <select
+              id="ev-repeat"
+              className="input"
+              value={repeat}
+              onChange={(e) => setRepeat(e.target.value as Repeat)}
+            >
+              {REPEAT_LABELS.map((r) => (
+                <option key={r.value} value={r.value}>
+                  {r.label}
+                </option>
+              ))}
+            </select>
+
+            {repeat === "weekly" && (
+              <div className="flex flex-wrap gap-1.5">
+                {WEEKDAY_SHORT.map((d, i) => {
+                  const on = weekdays.has(i);
+                  return (
+                    <button
+                      key={i}
+                      type="button"
+                      onClick={() =>
+                        setWeekdays((prev) => {
+                          const n = new Set(prev);
+                          if (n.has(i)) n.delete(i);
+                          else n.add(i);
+                          return n;
+                        })
+                      }
+                      className={cn(
+                        "h-8 w-8 rounded-full border text-xs transition-colors",
+                        on
+                          ? "border-accent/40 bg-accent/15 text-accent"
+                          : "border-white/10 text-zinc-400 hover:bg-white/5",
+                      )}
+                    >
+                      {d}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {repeat !== "none" && (
+              <div>
+                <label className="label" htmlFor="ev-until">
+                  Repetir até (opcional)
+                </label>
+                <input
+                  id="ev-until"
+                  type="date"
+                  className="input"
+                  value={until}
+                  onChange={(e) => setUntil(e.target.value)}
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         <div>
           <label className="label" htmlFor="ev-location">

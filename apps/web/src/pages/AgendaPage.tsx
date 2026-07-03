@@ -29,6 +29,7 @@ import {
   startGoogleConnect,
 } from "@/hooks/useEvents";
 import { EventModal } from "@/components/EventModal";
+import { Modal } from "@/components/Modal";
 import { formatTime, formatDayLabel } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -48,6 +49,7 @@ export function AgendaPage() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const [newDate, setNewDate] = useState<string>();
+  const [dayModal, setDayModal] = useState<string | null>(null);
 
   // Intervalo da grade (semanas completas cobrindo o mês).
   const gridStart = startOfWeek(startOfMonth(month), { weekStartsOn: 0 });
@@ -251,9 +253,16 @@ export function AgendaPage() {
                       </span>
                     ))}
                     {dayEvents.length > 3 && (
-                      <span className="px-1 text-[10px] text-zinc-500">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDayModal(key);
+                        }}
+                        className="px-1 text-left text-[10px] font-medium text-zinc-400 hover:text-accent"
+                      >
                         +{dayEvents.length - 3} mais
-                      </span>
+                      </button>
                     )}
                   </div>
                 </button>
@@ -271,6 +280,53 @@ export function AgendaPage() {
           {formatTime(status.data.last_synced_at)}
         </p>
       )}
+
+      {/* Painel do dia: todos os eventos daquele dia */}
+      <Modal
+        open={dayModal !== null}
+        onClose={() => setDayModal(null)}
+        title={
+          dayModal
+            ? format(new Date(`${dayModal}T12:00:00`), "EEEE, dd 'de' MMMM", {
+                locale: ptBR,
+              }).replace(/^./, (c) => c.toUpperCase())
+            : ""
+        }
+      >
+        <div className="space-y-1">
+          {(dayModal ? (byDay.get(dayModal) ?? []) : []).map((ev) => (
+            <button
+              key={ev.id}
+              onClick={() => {
+                setDayModal(null);
+                openEdit(ev);
+              }}
+              className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/5"
+            >
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: ev.color ?? "#c8a24a" }}
+              />
+              <span className="w-16 shrink-0 text-xs text-zinc-400">
+                {ev.all_day ? "dia" : formatTime(ev.starts_at)}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-sm text-zinc-200">
+                {ev.title}
+              </span>
+            </button>
+          ))}
+          <button
+            onClick={() => {
+              const d = dayModal;
+              setDayModal(null);
+              if (d) openNew(d);
+            }}
+            className="btn-ghost mt-2 w-full justify-center"
+          >
+            <Plus size={15} /> Novo evento neste dia
+          </button>
+        </div>
+      </Modal>
 
       <EventModal
         open={modalOpen}

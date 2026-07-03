@@ -54,6 +54,8 @@ export const CreateCalendarEventSchema = z
       .regex(/^#[0-9a-fA-F]{6}$/)
       .nullable()
       .optional(),
+    // Regras de recorrência no formato RRULE (ex.: "RRULE:FREQ=WEEKLY;BYDAY=MO,WE").
+    recurrence: z.array(z.string().max(500)).max(5).optional(),
   })
   .refine((v) => new Date(v.ends_at) >= new Date(v.starts_at), {
     message: "O fim deve ser depois do início.",
