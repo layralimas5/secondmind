@@ -5,6 +5,9 @@ import { preferredName } from "@secondmind/shared";
 import { Sidebar } from "./Sidebar";
 import { ProfileMenu } from "./ProfileMenu";
 import { NotificationBell } from "./NotificationBell";
+import { FloatingAssistant } from "./FloatingAssistant";
+// HourlyReminder desativado temporariamente — retomar a configuração depois.
+// import { HourlyReminder } from "./HourlyReminder";
 import { useProfile } from "@/hooks/useProfile";
 import { formatFullDate, greeting } from "@/lib/format";
 
@@ -91,6 +94,9 @@ export function AppShell({ children }: { children: ReactNode }) {
           {children}
         </main>
       </div>
+
+      <FloatingAssistant />
+      {/* <HourlyReminder /> — desativado por enquanto */}
     </div>
   );
 }

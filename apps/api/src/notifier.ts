@@ -234,12 +234,18 @@ async function buildBriefing(userId: string, today: string): Promise<string> {
   }
 }
 
-/** Dispara toast nativo do Windows para as notificações ainda não entregues. */
+/**
+ * Toast nativo do Windows como FALLBACK: só dispara para avisos que nenhum
+ * navegador entregou (via Web Notifications) dentro de ~2 min. Quando o app
+ * está aberto, o cliente marca delivered=true e o servidor não duplica.
+ */
 async function deliverPending(log: FastifyBaseLogger): Promise<void> {
+  const grace = new Date(Date.now() - 2 * 60_000).toISOString();
   const { data: pending, error } = await supabaseAdmin
     .from("notifications")
     .select("id,title,body")
     .eq("delivered", false)
+    .lt("created_at", grace)
     .order("created_at", { ascending: true })
     .limit(MAX_TOASTS_PER_TICK);
   if (error) throw error;

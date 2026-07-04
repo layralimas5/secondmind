@@ -1,11 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Bell, Check, Trash2 } from "lucide-react";
+import { Bell, BellRing, Check, MonitorSmartphone, Trash2 } from "lucide-react";
 import { useNotifications } from "@/notifications/NotificationsProvider";
 import { formatDayLabel, formatTime } from "@/lib/format";
 
 export function NotificationBell() {
-  const { items, unread, markAllRead, clearAll } = useNotifications();
+  const {
+    items,
+    unread,
+    markAllRead,
+    clearAll,
+    desktopPermission,
+    enableDesktop,
+  } = useNotifications();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -53,7 +60,7 @@ export function NotificationBell() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.97 }}
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="card absolute right-0 z-50 mt-2 w-80 origin-top-right overflow-hidden p-0"
+            className="card absolute right-0 z-50 mt-2 w-80 origin-top-right overflow-hidden !bg-ink-900 p-0 !backdrop-blur-none"
           >
             <div className="flex items-center justify-between border-b border-white/5 px-4 py-3">
               <span className="text-sm font-medium text-zinc-100">
@@ -68,6 +75,33 @@ export function NotificationBell() {
                 </button>
               )}
             </div>
+
+            {desktopPermission === "default" && (
+              <button
+                onClick={enableDesktop}
+                className="flex w-full items-center gap-2 border-b border-white/5 bg-accent/[0.06] px-4 py-2.5 text-left text-xs text-accent transition hover:bg-accent/10"
+              >
+                <BellRing size={14} className="shrink-0" />
+                <span>
+                  Ativar avisos na tela do PC — receba alertas mesmo em outra
+                  janela.
+                </span>
+              </button>
+            )}
+            {desktopPermission === "denied" && (
+              <div className="flex items-start gap-2 border-b border-white/5 px-4 py-2.5 text-[11px] text-zinc-400">
+                <MonitorSmartphone size={13} className="mt-0.5 shrink-0" />
+                <span>
+                  Avisos na tela bloqueados. Clique no{" "}
+                  <span className="text-zinc-200">cadeado 🔒</span> (ou no ícone
+                  ao lado do endereço) → <span className="text-zinc-200">
+                    Notificações
+                  </span>{" "}
+                  → <span className="text-zinc-200">Permitir</span> e recarregue
+                  a página.
+                </span>
+              </div>
+            )}
 
             <div className="max-h-96 overflow-y-auto">
               {items.length === 0 ? (
