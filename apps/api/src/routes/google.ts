@@ -13,12 +13,53 @@ import {
   getAuthedCalendar,
 } from "../google.js";
 import { syncCalendarForUser } from "../calendar-sync.js";
+import { brazilianNationalHolidays } from "../holidays.js";
 
 /** Soma um dia a uma data YYYY-MM-DD (fim exclusivo do Google para all-day). */
 function addOneDay(dateStr: string): string {
   const d = new Date(`${dateStr}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
   return d.toISOString().slice(0, 10);
+}
+
+// Cor local dos feriados e marcador em extendedProperties (idempotência).
+const HOLIDAY_COLOR = "#16a34a";
+const HOLIDAY_MARK = "secondmindHoliday";
+// Eventos cujo título casa com isto são o "suporte golden".
+const GOLDEN_SUPPORT_RE = /golden/i;
+
+/**
+ * Normaliza o par (starts_at, ends_at) para o cache local usando a mesma
+ * convenção do Google: em all-day o fim é EXCLUSIVO (dia seguinte ao último).
+ * Assim o cache local e o que o sync traz do Google ficam idênticos.
+ */
+function toLocalTiming(
+  startsAt: string,
+  endsAt: string,
+  allDay: boolean,
+): { starts_at: string; ends_at: string } {
+  const t = toGoogleTiming(startsAt, endsAt, allDay);
+  if (allDay) {
+    return {
+      starts_at: new Date(`${t.start!.date}T00:00:00`).toISOString(),
+      ends_at: new Date(`${t.end!.date}T00:00:00`).toISOString(),
+    };
+  }
+  return {
+    starts_at: new Date(t.start!.dateTime!).toISOString(),
+    ends_at: new Date(t.end!.dateTime!).toISOString(),
+  };
+}
+
+/** Dia local (YYYY-MM-DD) de um evento do Google (all-day ou com hora). */
+function localDayOf(start: calendar_v3.Schema$EventDateTime | undefined): string | null {
+  if (!start) return null;
+  if (start.date) return start.date;
+  if (!start.dateTime) return null;
+  const d = new Date(start.dateTime);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(
+    d.getDate(),
+  ).padStart(2, "0")}`;
 }
 
 // Fuso do servidor (= o do usuário, já que roda na máquina dele).
@@ -267,6 +308,11 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
       return;
     }
     const input = parsed.data;
+    const localTiming = toLocalTiming(
+      input.starts_at,
+      input.ends_at,
+      input.all_day,
+    );
 
     const authed = await getAuthedCalendar(user.id);
     if (!authed) {
@@ -313,8 +359,8 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
         title: input.title,
         description: input.description ?? null,
         location: input.location ?? null,
-        starts_at: new Date(input.starts_at).toISOString(),
-        ends_at: new Date(input.ends_at).toISOString(),
+        starts_at: localTiming.starts_at,
+        ends_at: localTiming.ends_at,
         all_day: input.all_day,
         html_link: gEvent.htmlLink ?? null,
         color: input.color ?? null,
@@ -335,8 +381,8 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
           title: input.title,
           description: input.description ?? null,
           location: input.location ?? null,
-          starts_at: new Date(input.starts_at).toISOString(),
-          ends_at: new Date(input.ends_at).toISOString(),
+          starts_at: localTiming.starts_at,
+          ends_at: localTiming.ends_at,
           all_day: input.all_day,
           html_link: gEvent.htmlLink ?? null,
           color: input.color ?? null,
@@ -433,11 +479,13 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
         localPatch.description = patch.description ?? null;
       if (patch.location !== undefined)
         localPatch.location = patch.location ?? null;
-      if (patch.starts_at !== undefined)
-        localPatch.starts_at = new Date(patch.starts_at).toISOString();
-      if (patch.ends_at !== undefined)
-        localPatch.ends_at = new Date(patch.ends_at).toISOString();
-      if (patch.all_day !== undefined) localPatch.all_day = patch.all_day;
+      // Timing normalizado (all-day com fim exclusivo, igual ao Google).
+      if (timingChanged) {
+        const t = toLocalTiming(startsAt, endsAt, allDay);
+        localPatch.starts_at = t.starts_at;
+        localPatch.ends_at = t.ends_at;
+        localPatch.all_day = allDay;
+      }
       // Cor é só do app (não vai ao Google).
       if (patch.color !== undefined) localPatch.color = patch.color ?? null;
 
@@ -533,6 +581,132 @@ export async function googleRoutes(app: FastifyInstance): Promise<void> {
       }
 
       reply.code(204).send();
+    },
+  );
+
+  // ── Cria os feriados nacionais no Google e cancela o suporte golden ──
+  // Idempotente: feriados já criados por nós (marcador em extendedProperties)
+  // são ignorados. Toda ocorrência de "suporte golden" que caia num feriado é
+  // cancelada (removida do Google e do cache local).
+  app.post<{ Body?: { years?: number[] } }>(
+    "/calendar/holidays",
+    async (req, reply) => {
+      const user = await requireUser(req, reply);
+      if (!user) return;
+
+      const currentYear = new Date().getFullYear();
+      const requested = req.body?.years?.filter(
+        (y) => Number.isInteger(y) && y >= 1970 && y <= 2100,
+      );
+      const years = (
+        requested?.length ? [...new Set(requested)] : [currentYear, currentYear + 1]
+      ).sort((a, b) => a - b);
+
+      const authed = await getAuthedCalendar(user.id);
+      if (!authed) {
+        reply.code(409).send({
+          error: {
+            code: "not_connected",
+            message: "Conecte o Google primeiro.",
+          },
+        });
+        return;
+      }
+
+      const holidays = years.flatMap((y) => brazilianNationalHolidays(y));
+      const holidayDates = new Set(holidays.map((h) => h.date));
+      const firstYear = years[0]!;
+      const lastYear = years[years.length - 1]!;
+      const rangeMin = `${firstYear}-01-01T00:00:00Z`;
+      const rangeMax = `${lastYear + 1}-01-01T00:00:00Z`;
+
+      // Feriados que já criamos antes (evita duplicar).
+      const { data: existingList } = await authed.calendar.events.list({
+        calendarId: "primary",
+        privateExtendedProperty: [`${HOLIDAY_MARK}=1`],
+        timeMin: rangeMin,
+        timeMax: rangeMax,
+        singleEvents: true,
+        maxResults: 250,
+      });
+      const already = new Set(
+        (existingList.items ?? [])
+          .map((e) => e.start?.date)
+          .filter((d): d is string => Boolean(d)),
+      );
+
+      let created = 0;
+      const localRows: Record<string, unknown>[] = [];
+      for (const h of holidays) {
+        if (already.has(h.date)) continue;
+        const { data: gEvent } = await authed.calendar.events.insert({
+          calendarId: "primary",
+          requestBody: {
+            summary: h.name,
+            start: { date: h.date, timeZone: TIME_ZONE },
+            end: { date: addOneDay(h.date), timeZone: TIME_ZONE },
+            transparency: "transparent",
+            extendedProperties: { private: { [HOLIDAY_MARK]: "1" } },
+          },
+        });
+        created += 1;
+        localRows.push({
+          user_id: user.id,
+          account_id: authed.accountId,
+          provider: "google" as const,
+          external_id: gEvent.id ?? null,
+          title: h.name,
+          description: "Feriado nacional",
+          starts_at: new Date(`${h.date}T00:00:00`).toISOString(),
+          ends_at: new Date(`${addOneDay(h.date)}T00:00:00`).toISOString(),
+          all_day: true,
+          html_link: gEvent.htmlLink ?? null,
+          color: HOLIDAY_COLOR,
+        });
+      }
+      if (localRows.length > 0) {
+        await supabaseAdmin
+          .from("calendar_events")
+          .upsert(localRows, { onConflict: "account_id,external_id" });
+      }
+
+      // Cancela o suporte golden que cai em feriado.
+      let goldenCancelled = 0;
+      const { data: allInRange } = await authed.calendar.events.list({
+        calendarId: "primary",
+        timeMin: rangeMin,
+        timeMax: rangeMax,
+        singleEvents: true,
+        orderBy: "startTime",
+        maxResults: 2500,
+      });
+      for (const e of allInRange.items ?? []) {
+        if (e.status === "cancelled" || !e.id) continue;
+        if (!GOLDEN_SUPPORT_RE.test(e.summary ?? "")) continue;
+        const day = localDayOf(e.start ?? undefined);
+        if (!day || !holidayDates.has(day)) continue;
+        try {
+          await authed.calendar.events.delete({
+            calendarId: "primary",
+            eventId: e.id,
+          });
+        } catch {
+          /* pode já ter sido removido — segue removendo local */
+        }
+        await supabaseAdmin
+          .from("calendar_events")
+          .delete()
+          .eq("user_id", user.id)
+          .eq("external_id", e.id);
+        goldenCancelled += 1;
+      }
+
+      return {
+        years,
+        created,
+        skipped: holidays.length - created,
+        goldenCancelled,
+      };
     },
   );
 }

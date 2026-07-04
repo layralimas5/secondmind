@@ -40,3 +40,8 @@ export interface AssistantChatResponse {
   reply: string;
   proposals: AssistantTaskProposal[];
 }
+
+/** Relatório completo do dia (notificação inicial). */
+export interface AssistantBriefingResponse {
+  report: string;
+}

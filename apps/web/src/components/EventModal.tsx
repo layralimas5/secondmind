@@ -82,6 +82,7 @@ export function EventModal({
   const [title, setTitle] = useState("");
   const [allDay, setAllDay] = useState(false);
   const [date, setDate] = useState("");
+  const [endDate, setEndDate] = useState("");
   const [startTime, setStartTime] = useState("09:00");
   const [endTime, setEndTime] = useState("10:00");
   const [location, setLocation] = useState("");
@@ -99,18 +100,29 @@ export function EventModal({
     if (initial) {
       const start = new Date(initial.starts_at);
       const end = new Date(initial.ends_at);
+      const startKey = format(start, "yyyy-MM-dd");
+      const endKey = format(end, "yyyy-MM-dd");
+      // Em all-day o fim é exclusivo (dia seguinte): mostra o último dia real.
+      const lastDayKey = initial.all_day
+        ? endKey > startKey
+          ? format(new Date(end.getTime() - 86400000), "yyyy-MM-dd")
+          : startKey
+        : endKey;
       setTitle(initial.title);
       setAllDay(initial.all_day);
-      setDate(format(start, "yyyy-MM-dd"));
+      setDate(startKey);
+      setEndDate(lastDayKey);
       setStartTime(format(start, "HH:mm"));
       setEndTime(format(end, "HH:mm"));
       setLocation(initial.location ?? "");
       setDescription(initial.description ?? "");
       setColor(initial.color ?? null);
     } else {
+      const d = defaultDate ?? format(new Date(), "yyyy-MM-dd");
       setTitle("");
       setAllDay(false);
-      setDate(defaultDate ?? format(new Date(), "yyyy-MM-dd"));
+      setDate(d);
+      setEndDate(d);
       setStartTime("09:00");
       setEndTime("10:00");
       setLocation("");
@@ -134,10 +146,11 @@ export function EventModal({
       setError("Informe a data.");
       return;
     }
+    const end = endDate || date;
     const starts_at = allDay ? isoFrom(date, "00:00") : isoFrom(date, startTime);
-    const ends_at = allDay ? isoFrom(date, "00:00") : isoFrom(date, endTime);
-    if (!allDay && new Date(ends_at) < new Date(starts_at)) {
-      setError("O horário de término deve ser depois do início.");
+    const ends_at = allDay ? isoFrom(end, "00:00") : isoFrom(end, endTime);
+    if (new Date(ends_at) < new Date(starts_at)) {
+      setError("O término deve ser depois do início.");
       return;
     }
     const payload = {
@@ -209,48 +222,61 @@ export function EventModal({
           Dia inteiro
         </label>
 
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className={allDay ? "sm:col-span-3" : ""}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
             <label className="label" htmlFor="ev-date">
-              Data *
+              Início *
             </label>
-            <input
-              id="ev-date"
-              type="date"
-              className="input"
-              value={date}
-              onChange={(e) => setDate(e.target.value)}
-              required
-            />
-          </div>
-          {!allDay && (
-            <>
-              <div>
-                <label className="label" htmlFor="ev-start">
-                  Início
-                </label>
+            <div className="flex gap-2">
+              <input
+                id="ev-date"
+                type="date"
+                className="input"
+                value={date}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setDate(v);
+                  // Mantém o término coerente (nunca antes do início).
+                  if (v && endDate < v) setEndDate(v);
+                }}
+                required
+              />
+              {!allDay && (
                 <input
-                  id="ev-start"
+                  aria-label="Hora de início"
                   type="time"
-                  className="input"
+                  className="input w-32"
                   value={startTime}
                   onChange={(e) => setStartTime(e.target.value)}
                 />
-              </div>
-              <div>
-                <label className="label" htmlFor="ev-end">
-                  Término
-                </label>
+              )}
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="ev-end-date">
+              Término *
+            </label>
+            <div className="flex gap-2">
+              <input
+                id="ev-end-date"
+                type="date"
+                className="input"
+                value={endDate}
+                min={date}
+                onChange={(e) => setEndDate(e.target.value)}
+                required
+              />
+              {!allDay && (
                 <input
-                  id="ev-end"
+                  aria-label="Hora de término"
                   type="time"
-                  className="input"
+                  className="input w-32"
                   value={endTime}
                   onChange={(e) => setEndTime(e.target.value)}
                 />
-              </div>
-            </>
-          )}
+              )}
+            </div>
+          </div>
         </div>
 
         {!editing && (

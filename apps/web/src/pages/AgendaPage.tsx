@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import {
+  addDays,
   addMonths,
   eachDayOfInterval,
+  endOfDay,
   endOfMonth,
   endOfWeek,
   format,
   isSameMonth,
   isToday,
+  startOfDay,
   startOfMonth,
   startOfWeek,
 } from "date-fns";
@@ -19,6 +22,9 @@ import {
   ChevronLeft,
   ChevronRight,
   CheckCircle2,
+  CalendarPlus,
+  CalendarDays,
+  Clock,
 } from "lucide-react";
 import type { CalendarEvent } from "@secondmind/shared";
 import { PageHeader } from "@/components/ui";
@@ -26,9 +32,11 @@ import {
   useEventsInRange,
   useGoogleStatus,
   useSyncCalendar,
+  useAddHolidays,
   startGoogleConnect,
 } from "@/hooks/useEvents";
 import { EventModal } from "@/components/EventModal";
+import { AgendaTimeline } from "@/components/AgendaTimeline";
 import { Modal } from "@/components/Modal";
 import { formatTime, formatDayLabel } from "@/lib/format";
 import { cn } from "@/lib/cn";
@@ -39,13 +47,42 @@ function dayKey(iso: string): string {
   return format(new Date(iso), "yyyy-MM-dd");
 }
 
+/** Dias (YYYY-MM-DD) que um evento cobre, para pintar todos na grade. */
+function eventDayKeys(ev: CalendarEvent): string[] {
+  const startKey = dayKey(ev.starts_at);
+  const end = new Date(ev.ends_at);
+  let lastKey: string;
+  if (ev.all_day) {
+    // Fim exclusivo (convenção Google): último dia real = fim - 1 dia.
+    const endKey = dayKey(ev.ends_at);
+    lastKey =
+      endKey > startKey
+        ? format(new Date(end.getTime() - 86400000), "yyyy-MM-dd")
+        : startKey;
+  } else {
+    lastKey = dayKey(ev.ends_at);
+  }
+  const keys: string[] = [];
+  let cur = new Date(`${startKey}T12:00:00`);
+  const last = new Date(`${lastKey}T12:00:00`);
+  // Teto de segurança contra intervalos absurdos.
+  for (let i = 0; cur <= last && i < 366; i++) {
+    keys.push(format(cur, "yyyy-MM-dd"));
+    cur = new Date(cur.getTime() + 86400000);
+  }
+  return keys.length ? keys : [startKey];
+}
+
 export function AgendaPage() {
   const [params, setParams] = useSearchParams();
   const status = useGoogleStatus();
   const sync = useSyncCalendar();
+  const addHolidays = useAddHolidays();
   const [connecting, setConnecting] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [view, setView] = useState<"month" | "timeline">("timeline");
   const [month, setMonth] = useState(() => startOfMonth(new Date()));
+  const [day, setDay] = useState(() => new Date());
   const [modalOpen, setModalOpen] = useState(false);
   const [editingEvent, setEditingEvent] = useState<CalendarEvent | null>(null);
   const [newDate, setNewDate] = useState<string>();
@@ -59,21 +96,37 @@ export function AgendaPage() {
     [gridStart, gridEnd],
   );
 
+  // Recua o início para capturar eventos de vários dias que começam antes da
+  // grade mas se estendem para dentro dela.
   const events = useEventsInRange(
-    gridStart.toISOString(),
+    new Date(gridStart.getTime() - 45 * 86400000).toISOString(),
     new Date(gridEnd.getTime() + 86399000).toISOString(),
   );
 
   const byDay = useMemo(() => {
     const map = new Map<string, CalendarEvent[]>();
     for (const ev of events.data ?? []) {
-      const k = dayKey(ev.starts_at);
-      const arr = map.get(k) ?? [];
-      arr.push(ev);
-      map.set(k, arr);
+      for (const k of eventDayKeys(ev)) {
+        const arr = map.get(k) ?? [];
+        arr.push(ev);
+        map.set(k, arr);
+      }
     }
     return map;
   }, [events.data]);
+
+  // Eventos do dia selecionado (linha do tempo). Recua para capturar eventos
+  // de vários dias que começam antes mas cobrem o dia.
+  const dayEventsQuery = useEventsInRange(
+    new Date(startOfDay(day).getTime() - 40 * 86400000).toISOString(),
+    endOfDay(day).toISOString(),
+  );
+  const dayEvents = useMemo(() => {
+    const key = format(day, "yyyy-MM-dd");
+    return (dayEventsQuery.data ?? []).filter((ev) =>
+      eventDayKeys(ev).includes(key),
+    );
+  }, [dayEventsQuery.data, day]);
 
   useEffect(() => {
     if (params.get("google_connected")) {
@@ -99,6 +152,24 @@ export function AgendaPage() {
     }
   }
 
+  async function importHolidays() {
+    setNotice(null);
+    try {
+      const r = await addHolidays.mutateAsync();
+      const parts = [
+        r.created > 0
+          ? `${r.created} feriado(s) adicionado(s)`
+          : "feriados já estavam na agenda",
+      ];
+      if (r.skipped > 0 && r.created > 0) parts.push(`${r.skipped} já existiam`);
+      if (r.goldenCancelled > 0)
+        parts.push(`suporte golden cancelado em ${r.goldenCancelled} dia(s)`);
+      setNotice(parts.join(" · "));
+    } catch (e) {
+      setNotice(e instanceof Error ? e.message : "Erro ao adicionar feriados.");
+    }
+  }
+
   function openNew(dateStr: string) {
     setEditingEvent(null);
     setNewDate(dateStr);
@@ -118,7 +189,16 @@ export function AgendaPage() {
         subtitle="Seus compromissos, em visão de calendário."
         action={
           connected ? (
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                className="btn-ghost"
+                onClick={importHolidays}
+                disabled={addHolidays.isPending}
+                title="Adiciona os feriados nacionais e cancela o suporte golden que cair neles"
+              >
+                <CalendarPlus size={15} />
+                {addHolidays.isPending ? "Adicionando..." : "Feriados"}
+              </button>
               <button
                 className="btn-ghost"
                 onClick={() => sync.mutate()}
@@ -156,37 +236,84 @@ export function AgendaPage() {
         </div>
       )}
 
-      {/* Barra do mês */}
-      <div className="flex items-center justify-between">
+      {/* Barra de navegação (adapta ao modo) + alternador de visão */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-lg font-semibold capitalize text-white">
-          {format(month, "MMMM 'de' yyyy", { locale: ptBR })}
+          {view === "month"
+            ? format(month, "MMMM 'de' yyyy", { locale: ptBR })
+            : format(day, "EEEE, dd 'de' MMMM", { locale: ptBR }).replace(
+                /^./,
+                (c) => c.toUpperCase(),
+              )}
         </h2>
-        <div className="flex items-center gap-1">
-          <button
-            onClick={() => setMonth((m) => addMonths(m, -1))}
-            aria-label="Mês anterior"
-            className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-zinc-400 transition hover:bg-white/5 hover:text-white"
-          >
-            <ChevronLeft size={18} />
-          </button>
-          <button
-            onClick={() => setMonth(startOfMonth(new Date()))}
-            className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white"
-          >
-            Hoje
-          </button>
-          <button
-            onClick={() => setMonth((m) => addMonths(m, 1))}
-            aria-label="Próximo mês"
-            className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-zinc-400 transition hover:bg-white/5 hover:text-white"
-          >
-            <ChevronRight size={18} />
-          </button>
+        <div className="flex items-center gap-2">
+          {/* Alternador Mês / Linha do tempo */}
+          <div className="flex rounded-lg border border-white/10 p-0.5">
+            <button
+              onClick={() => setView("timeline")}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",
+                view === "timeline"
+                  ? "bg-white/10 text-white"
+                  : "text-zinc-400 hover:text-white",
+              )}
+            >
+              <Clock size={15} /> Linha do tempo
+            </button>
+            <button
+              onClick={() => setView("month")}
+              className={cn(
+                "flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-sm transition-colors",
+                view === "month"
+                  ? "bg-white/10 text-white"
+                  : "text-zinc-400 hover:text-white",
+              )}
+            >
+              <CalendarDays size={15} /> Mês
+            </button>
+          </div>
+
+          {/* Anterior / Hoje / Próximo */}
+          <div className="flex items-center gap-1">
+            <button
+              onClick={() =>
+                view === "month"
+                  ? setMonth((m) => addMonths(m, -1))
+                  : setDay((d) => addDays(d, -1))
+              }
+              aria-label={view === "month" ? "Mês anterior" : "Dia anterior"}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+            >
+              <ChevronLeft size={18} />
+            </button>
+            <button
+              onClick={() =>
+                view === "month"
+                  ? setMonth(startOfMonth(new Date()))
+                  : setDay(new Date())
+              }
+              className="rounded-lg border border-white/10 px-3 py-1.5 text-sm text-zinc-300 transition hover:bg-white/5 hover:text-white"
+            >
+              Hoje
+            </button>
+            <button
+              onClick={() =>
+                view === "month"
+                  ? setMonth((m) => addMonths(m, 1))
+                  : setDay((d) => addDays(d, 1))
+              }
+              aria-label={view === "month" ? "Próximo mês" : "Próximo dia"}
+              className="grid h-9 w-9 place-items-center rounded-lg border border-white/10 text-zinc-400 transition hover:bg-white/5 hover:text-white"
+            >
+              <ChevronRight size={18} />
+            </button>
+          </div>
         </div>
       </div>
 
-      {/* Calendário */}
-      <div className="overflow-x-auto">
+      {/* Calendário (mês) */}
+      {view === "month" && (
+        <div className="overflow-x-auto">
         <div className="min-w-[42rem]">
           {/* Cabeçalho de dias da semana */}
           <div className="grid grid-cols-7 border-b border-white/5 pb-2 text-center text-xs font-medium uppercase tracking-wide text-zinc-500">
@@ -270,7 +397,20 @@ export function AgendaPage() {
             })}
           </div>
         </div>
-      </div>
+        </div>
+      )}
+
+      {/* Linha do tempo (dia) */}
+      {view === "timeline" && (
+        <div className="overflow-x-auto">
+          <AgendaTimeline
+            day={day}
+            events={dayEvents}
+            onEditEvent={openEdit}
+            onNewOnDay={openNew}
+          />
+        </div>
+      )}
 
       {connected && status.data?.last_synced_at && (
         <p className="flex items-center gap-1.5 text-xs text-zinc-500">

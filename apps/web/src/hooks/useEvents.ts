@@ -73,6 +73,24 @@ export async function startGoogleConnect(): Promise<void> {
   window.location.href = url;
 }
 
+/** Resultado da criação de feriados nacionais no Google. */
+export interface AddHolidaysResult {
+  years: number[];
+  created: number;
+  skipped: number;
+  goldenCancelled: number;
+}
+
+/** Cria os feriados nacionais no Google e cancela o suporte golden nesses dias. */
+export function useAddHolidays() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiFetch<AddHolidaysResult>("/calendar/holidays", { method: "POST" }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["events"] }),
+  });
+}
+
 export function useCreateEvent() {
   const qc = useQueryClient();
   return useMutation({
