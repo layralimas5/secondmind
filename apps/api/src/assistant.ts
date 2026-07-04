@@ -1,5 +1,5 @@
 import type OpenAI from "openai";
-import { ai, CHAT_MODEL } from "./ai.js";
+import { ai, CHAT_MODEL, BRIEFING_MODEL } from "./ai.js";
 import { supabaseAdmin } from "./supabase.js";
 
 export interface ChatTurn {
@@ -34,7 +34,7 @@ function brl(cents: number): string {
 }
 
 // ── Coleta um panorama compacto dos dados do usuário ───────────
-async function buildOverview(userId: string): Promise<string> {
+export async function buildOverview(userId: string): Promise<string> {
   const now = new Date();
   const today = localDate(now);
   const in7 = localDate(new Date(now.getTime() + 7 * 86400000));
@@ -152,6 +152,42 @@ async function buildOverview(userId: string): Promise<string> {
   return lines.join("\n");
 }
 
+const REPORT_SYSTEM = `Você é o SecondMind, o assistente pessoal da Layra.
+Com base APENAS nos dados do dia fornecidos, escreva uma saudação curta e calorosa de 2 a 3 frases, resumindo o que é mais importante hoje (tarefas para hoje, atrasadas, compromissos e recebimentos previstos).
+Regras:
+- Português do Brasil, tom direto e acolhedor.
+- TEXTO CORRIDO. NÃO use listas, títulos, markdown, asteriscos nem emojis.
+- Não repita todos os itens — dê a visão geral e destaque 1 ou 2 pontos.
+- Nunca invente dados. Se o dia estiver tranquilo, diga isso de forma leve.`;
+
+/**
+ * Saudação/relatório curto do dia (topo da notificação inicial). As seções
+ * detalhadas são montadas no app a partir dos dados; aqui é só a voz da
+ * assistente. Se a IA não estiver configurada ou falhar, usa um texto padrão.
+ */
+export async function buildDailyReport(userId: string): Promise<string> {
+  const fallback = "Aqui está o seu dia. Dê uma olhada no que está previsto.";
+  if (!ai) return fallback;
+  try {
+    const overview = await buildOverview(userId);
+    const res = await ai.chat.completions.create({
+      model: BRIEFING_MODEL,
+      max_tokens: 200,
+      temperature: 0.5,
+      messages: [
+        { role: "system", content: REPORT_SYSTEM },
+        {
+          role: "user",
+          content: `Dados de hoje:\n${overview}\n\nEscreva a saudação do dia.`,
+        },
+      ],
+    });
+    return res.choices[0]?.message?.content?.trim() || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 async function searchTasks(userId: string, query: string): Promise<string> {
   const { data } = await supabaseAdmin
     .from("tasks")
@@ -195,6 +231,33 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   {
     type: "function",
     function: {
+      name: "notify_me",
+      description:
+        "Envia AGORA uma notificação na tela do computador da Layra (toast do Windows), mesmo que ela esteja em outra janela/aba. Use quando ela pedir para ser avisada/lembrada de algo imediatamente, ou quando você identificar algo urgente que mereça um alerta na tela. Para lembretes com data/prazo, prefira propose_task.",
+      parameters: {
+        type: "object",
+        properties: {
+          title: {
+            type: "string",
+            description: "Título curto do alerta (aparece em destaque).",
+          },
+          body: {
+            type: "string",
+            description: "Mensagem do alerta (opcional).",
+          },
+          url: {
+            type: "string",
+            description:
+              "Rota interna para abrir ao clicar, ex.: /tarefas, /agenda (opcional).",
+          },
+        },
+        required: ["title"],
+      },
+    },
+  },
+  {
+    type: "function",
+    function: {
       name: "propose_task",
       description:
         "Propõe criar uma nova tarefa. NÃO cria de fato — a proposta é mostrada ao usuário para confirmar na interface. Use quando o usuário pedir para criar/agendar algo ou quando fizer sentido sugerir.",
@@ -219,16 +282,55 @@ const TOOLS: OpenAI.Chat.Completions.ChatCompletionTool[] = [
   },
 ];
 
-const SYSTEM_PROMPT = `Você é o SecondMind, o assistente pessoal da Layra dentro do app dela.
+const TONE_LINE: Record<string, string> = {
+  calorosa: "Use um tom caloroso, acolhedor e próximo.",
+  direta: "Use um tom direto e objetivo, sem rodeios.",
+  formal: "Use um tom profissional e formal.",
+};
+
+/** Monta o system prompt com as configurações da assistente do usuário. */
+async function buildSystemPrompt(userId: string): Promise<string> {
+  const { data } = await supabaseAdmin
+    .from("profiles")
+    .select(
+      "display_name,full_name,assistant_name,assistant_tone,assistant_instructions",
+    )
+    .eq("id", userId)
+    .maybeSingle();
+
+  const p = (data ?? {}) as {
+    display_name?: string | null;
+    full_name?: string | null;
+    assistant_name?: string | null;
+    assistant_tone?: string | null;
+    assistant_instructions?: string | null;
+  };
+
+  const userName =
+    p.display_name?.trim() ||
+    p.full_name?.trim()?.split(/\s+/)[0] ||
+    "a pessoa usuária";
+  const name = p.assistant_name?.trim() || "SecondMind";
+  const tone = TONE_LINE[p.assistant_tone ?? "calorosa"] ?? TONE_LINE.calorosa;
+  const instructions = p.assistant_instructions?.trim();
+
+  let prompt = `Você é ${name}, o assistente pessoal de ${userName} dentro do app dela.
 Você tem acesso, via ferramentas, aos dados reais dela: tarefas, agenda, financeiro e clientes.
 
 Diretrizes:
-- Fale em português do Brasil, de forma direta, calorosa e objetiva.
+- Fale em português do Brasil. ${tone}
 - Sempre que a pergunta depender do estado atual dela (tarefas, agenda, finanças, clientes), chame get_overview ANTES de responder.
 - Baseie-se APENAS nos dados retornados pelas ferramentas. Nunca invente tarefas, valores ou compromissos. Se não houver dado, diga que não encontrou.
 - Seja proativa: se notar tarefas atrasadas, pagamentos chegando ou conflitos de agenda, aponte com gentileza.
-- Para criar tarefas, use propose_task — isso NÃO cria nada sozinho, apenas propõe para a Layra confirmar. Nunca afirme que criou algo; diga que deixou a proposta para ela confirmar.
+- Quando ${userName} pedir para ser avisada/lembrada de algo agora (ou algo urgente aparecer), use notify_me para mandar um alerta na tela do PC dela. notify_me dispara imediatamente; para lembretes com data futura, prefira propose_task.
+- Para criar tarefas, use propose_task — isso NÃO cria nada sozinho, apenas propõe para ${userName} confirmar. Nunca afirme que criou algo; diga que deixou a proposta para ela confirmar.
 - Responda de forma concisa, sem preâmbulos. Use listas curtas quando ajudar.`;
+
+  if (instructions) {
+    prompt += `\n\nInstruções personalizadas de ${userName} (siga com prioridade):\n${instructions}`;
+  }
+  return prompt;
+}
 
 async function runTool(
   userId: string,
@@ -239,6 +341,22 @@ async function runTool(
   if (name === "get_overview") return buildOverview(userId);
   if (name === "search_tasks")
     return searchTasks(userId, String(input.query ?? ""));
+  if (name === "notify_me") {
+    const title = String(input.title ?? "").trim();
+    if (!title) return "Erro: título vazio.";
+    const body = input.body ? String(input.body).trim() : null;
+    const url = input.url ? String(input.url).trim() : null;
+    const { error } = await supabaseAdmin.from("notifications").insert({
+      user_id: userId,
+      kind: "assistant",
+      title,
+      body,
+      url,
+      dedupe_key: `assistant:${Date.now()}:${Math.round(Math.random() * 1e6)}`,
+    });
+    if (error) return `Falha ao enviar a notificação: ${error.message}`;
+    return "Notificação enviada para a tela da Layra.";
+  }
   if (name === "propose_task") {
     const title = String(input.title ?? "").trim();
     if (!title) return "Erro: título vazio.";
@@ -260,8 +378,9 @@ export async function runAssistant(
 ): Promise<AssistantResult> {
   if (!ai) throw new Error("Assistente não configurado.");
 
+  const systemPrompt = await buildSystemPrompt(userId);
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
-    { role: "system", content: SYSTEM_PROMPT },
+    { role: "system", content: systemPrompt },
     ...history.map((h) => ({ role: h.role, content: h.content })),
   ];
   const proposals: TaskProposal[] = [];
