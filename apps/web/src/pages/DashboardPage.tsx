@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
@@ -15,12 +16,15 @@ import {
   HeartPulse,
   ListTodo,
 } from "lucide-react";
+import type { Transaction } from "@secondmind/shared";
 import { SectionCard, EmptyState } from "@/components/ui";
 import { KpiCard, fadeItem } from "@/components/KpiCard";
 import { TaskItem } from "@/components/TaskItem";
 import { AreaTrend } from "@/components/charts/AreaTrend";
 import { MiniDonut } from "@/components/charts/MiniDonut";
 import { useDashboard } from "@/hooks/useDashboard";
+import { useDailyBriefing } from "@/hooks/useAssistant";
+import { DailyBriefingModal } from "@/components/DailyBriefingModal";
 import { useToggleTask } from "@/hooks/useTasks";
 import {
   useRoutineItems,
@@ -48,12 +52,52 @@ const reais = (n: number) =>
     currency: "BRL",
   }).format(n);
 
+function PaymentMiniRow({ t }: { t: Transaction }) {
+  const income = t.kind === "income";
+  return (
+    <li className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5">
+      <span
+        className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
+          income ? "bg-success/15 text-success" : "bg-danger/15 text-danger"
+        }`}
+      >
+        {income ? <TrendingUp size={15} /> : <TrendingDown size={15} />}
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm text-zinc-200">
+          {t.description || t.category || (income ? "Receita" : "Despesa")}
+        </p>
+        <p className="text-[11px] text-zinc-500">{formatDateBR(t.occurred_on)}</p>
+      </div>
+      <p
+        className={`shrink-0 text-sm font-semibold tabular-nums ${
+          income ? "text-success" : "text-danger"
+        }`}
+      >
+        {income ? "+" : "−"}
+        {formatCurrency(t.amount_cents, t.currency)}
+      </p>
+    </li>
+  );
+}
+
 export function DashboardPage() {
   const d = useDashboard();
+  const briefing = useDailyBriefing();
+  const [briefingOpen, setBriefingOpen] = useState(false);
   const toggleTask = useToggleTask();
   const routineItems = useRoutineItems();
   const routineToday = useRoutineToday();
   const toggleRoutine = useToggleRoutine();
+
+  // Mostra o relatório do dia só UMA vez por dia (persiste entre sessões).
+  useEffect(() => {
+    if (d.loading) return;
+    const key = `smos:briefing:${new Date().toISOString().slice(0, 10)}`;
+    if (localStorage.getItem(key)) return;
+    localStorage.setItem(key, "1");
+    setBriefingOpen(true);
+  }, [d.loading]);
 
   const summarySentence =
     d.pendingTasks.length === 0 && d.eventsToday === 0
@@ -86,6 +130,12 @@ export function DashboardPage() {
         <p className="mt-2 max-w-xl text-lg font-medium text-zinc-100 text-pretty">
           {summarySentence}
         </p>
+        <button
+          onClick={() => setBriefingOpen(true)}
+          className="mt-3 inline-flex items-center gap-1.5 rounded-lg border border-accent/30 bg-accent/10 px-3 py-1.5 text-sm text-accent transition hover:bg-accent/15"
+        >
+          <Sparkles size={14} /> Ver relatório do dia
+        </button>
       </motion.div>
 
       {/* Lembrete de hoje: rotina + tarefas do dia */}
@@ -229,8 +279,8 @@ export function DashboardPage() {
         </motion.div>
       </div>
 
-      {/* Agenda de hoje + próximos recebimentos */}
-      <div className="grid gap-6 lg:grid-cols-2">
+      {/* Agenda de hoje · recebimentos do mês · vencimentos da semana */}
+      <div className="grid gap-6 lg:grid-cols-3">
         <motion.div variants={fadeItem}>
           <SectionCard
             title="Agenda de hoje"
@@ -283,10 +333,10 @@ export function DashboardPage() {
           </SectionCard>
         </motion.div>
 
-        {/* Próximos recebimentos agendados */}
+        {/* Próximos recebimentos do mês (receitas) */}
         <motion.div variants={fadeItem}>
           <SectionCard
-            title="Próximos recebimentos"
+            title="Próximos recebimentos do mês"
             className="h-full"
             action={
               <Link
@@ -300,99 +350,66 @@ export function DashboardPage() {
             {d.upcomingPayments.length === 0 ? (
               <EmptyState
                 icon={<CalendarClock size={24} />}
-                title="Nada agendado"
-                hint="Lançamentos com data futura aparecem aqui até a data chegar."
+                title="Nada a receber"
+                hint="Receitas com data futura no mês aparecem aqui até caírem."
               />
             ) : (
               <ul className="flex flex-col gap-1">
                 {d.upcomingPayments.map((t) => (
-                  <li
-                    key={t.id}
-                    className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5"
-                  >
-                    <span
-                      className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg ${
-                        t.kind === "income"
-                          ? "bg-success/15 text-success"
-                          : "bg-danger/15 text-danger"
-                      }`}
-                    >
-                      {t.kind === "income" ? (
-                        <TrendingUp size={15} />
-                      ) : (
-                        <TrendingDown size={15} />
-                      )}
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm text-zinc-200">
-                        {t.description ||
-                          t.category ||
-                          (t.kind === "income" ? "Receita" : "Despesa")}
-                      </p>
-                      <p className="text-[11px] text-zinc-500">
-                        {formatDateBR(t.occurred_on)}
-                      </p>
-                    </div>
-                    <p
-                      className={`shrink-0 text-sm font-semibold tabular-nums ${
-                        t.kind === "income" ? "text-success" : "text-danger"
-                      }`}
-                    >
-                      {t.kind === "income" ? "+" : "−"}
-                      {formatCurrency(t.amount_cents, t.currency)}
-                    </p>
-                  </li>
+                  <PaymentMiniRow key={t.id} t={t} />
                 ))}
               </ul>
             )}
           </SectionCard>
         </motion.div>
-      </div>
 
-      {/* Próximos eventos (7 dias) */}
-      {d.upcomingEvents.length > 0 && (
+        {/* Próximos vencimentos da semana (despesas) */}
         <motion.div variants={fadeItem}>
           <SectionCard
-            title="Próximos eventos · 7 dias"
+            title="Próximos vencimentos"
+            className="h-full"
             action={
               <Link
-                to="/agenda"
+                to="/financeiro"
                 className="flex items-center gap-1 text-xs text-accent hover:text-accent-soft"
               >
-                Abrir <ArrowUpRight size={13} />
+                Financeiro <ArrowUpRight size={13} />
               </Link>
             }
           >
-            <ul className="flex flex-col gap-1">
-              {d.upcomingEvents.map((ev) => (
-                <li
-                  key={ev.id}
-                  className="flex items-center gap-3 rounded-xl px-2 py-2 hover:bg-white/5"
-                >
-                  <div className="w-24 shrink-0 text-right text-xs font-medium capitalize text-zinc-400">
-                    {formatDayLabel(ev.starts_at)}
-                    {!ev.all_day && (
-                      <span className="text-zinc-600">
-                        {" · "}
-                        {formatTime(ev.starts_at)}
-                      </span>
-                    )}
-                  </div>
-                  <span className="h-8 w-px bg-accent/40" />
-                  <div className="min-w-0 flex-1">
-                    <p className="truncate text-sm text-zinc-200">{ev.title}</p>
-                    {ev.location && (
-                      <p className="flex items-center gap-1 truncate text-[11px] text-zinc-500">
-                        <MapPin size={11} /> {ev.location}
-                      </p>
-                    )}
-                  </div>
-                </li>
-              ))}
-            </ul>
+            {d.upcomingExpenses.length === 0 ? (
+              <EmptyState
+                icon={<CalendarClock size={24} />}
+                title="Nada a vencer"
+                hint="Despesas que vencem nos próximos 7 dias aparecem aqui."
+              />
+            ) : (
+              <ul className="flex flex-col gap-1">
+                {d.upcomingExpenses.map((t) => (
+                  <PaymentMiniRow key={t.id} t={t} />
+                ))}
+              </ul>
+            )}
+            <p className="mt-3 text-[11px] text-zinc-600">Próximos 7 dias.</p>
           </SectionCard>
         </motion.div>
-      )}
+      </div>
+
+      <DailyBriefingModal
+        open={briefingOpen}
+        onClose={() => setBriefingOpen(false)}
+        intro={briefing.data?.report}
+        introLoading={briefing.isLoading}
+        tasksToday={d.todaysTasks}
+        overdue={d.overdueTasks}
+        events={d.todaysEvents}
+        receivables={d.upcomingPayments}
+        finance={{
+          income: d.incomeCents,
+          expense: d.expenseCents,
+          balance: d.balanceCents,
+        }}
+      />
     </motion.div>
   );
 }

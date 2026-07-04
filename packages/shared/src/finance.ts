@@ -1,7 +1,68 @@
 import { z } from "zod";
+import { addMonthsISO } from "./project.js";
 
 export const TransactionKind = z.enum(["income", "expense"]);
 export type TransactionKind = z.infer<typeof TransactionKind>;
+
+/** Recorrência de um lançamento (conta/receita que se repete). */
+export const TransactionRecurrence = z.enum([
+  "none",
+  "weekly",
+  "monthly",
+  "yearly",
+]);
+export type TransactionRecurrence = z.infer<typeof TransactionRecurrence>;
+
+export const RECURRENCE_LABELS: Record<TransactionRecurrence, string> = {
+  none: "Não repete",
+  weekly: "Semanal",
+  monthly: "Mensal",
+  yearly: "Anual",
+};
+
+/** Quantos meses à frente materializamos cada tipo de recorrência. */
+export const RECURRENCE_HORIZON_MONTHS: Record<
+  Exclude<TransactionRecurrence, "none">,
+  number
+> = {
+  weekly: 3,
+  monthly: 12,
+  yearly: 36,
+};
+
+function addDaysISO(iso: string, days: number): string {
+  const [y, m, d] = iso.split("-").map(Number);
+  const base = new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, (d ?? 1) + days));
+  return base.toISOString().slice(0, 10);
+}
+
+/**
+ * Datas de uma série recorrente a partir de `startOn`, uma por período, até
+ * `throughOn` (horizonte) e nunca depois de `until`. `fromAfter` gera só o que
+ * falta (idempotência na renovação). Inclui `startOn` quando não há `fromAfter`.
+ */
+export function recurrenceDates(opts: {
+  startOn: string; // YYYY-MM-DD
+  recurrence: Exclude<TransactionRecurrence, "none">;
+  until?: string | null;
+  throughOn: string;
+  fromAfter?: string | null;
+}): string[] {
+  const { startOn, recurrence, until, throughOn, fromAfter } = opts;
+  const out: string[] = [];
+  for (let i = 0; i < 600; i++) {
+    const due =
+      recurrence === "weekly"
+        ? addDaysISO(startOn, i * 7)
+        : recurrence === "yearly"
+          ? addMonthsISO(startOn, i * 12)
+          : addMonthsISO(startOn, i);
+    if (until && due > until) break;
+    if (due > throughOn) break;
+    if (!fromAfter || due > fromAfter) out.push(due);
+  }
+  return out;
+}
 
 export const TransactionScope = z.enum(["personal", "business"]);
 export type TransactionScope = z.infer<typeof TransactionScope>;
@@ -78,6 +139,11 @@ export const TransactionSchema = z.object({
   category: z.string().max(60).nullable().default(null),
   method: FinanceMethod.nullable().default(null),
   notes: z.string().max(2000).nullable().default(null),
+  // Cofrinho: fora do saldo do mês, só soma no total guardado.
+  savings: z.boolean().default(false),
+  recurrence: TransactionRecurrence.default("none"),
+  recurrence_group: z.string().uuid().nullable().default(null),
+  recurrence_until: z.string().date().nullable().default(null),
   created_at: z.string().datetime({ offset: true }),
   updated_at: z.string().datetime({ offset: true }),
 });
@@ -96,6 +162,9 @@ export const CreateTransactionSchema = z.object({
   category: z.string().max(60).nullable().optional(),
   method: FinanceMethod.nullable().optional(),
   notes: z.string().max(2000).nullable().optional(),
+  savings: z.boolean().optional(),
+  recurrence: TransactionRecurrence.optional(),
+  recurrence_until: z.string().date().nullable().optional(),
 });
 export type CreateTransactionInput = z.infer<typeof CreateTransactionSchema>;
 
@@ -109,5 +178,7 @@ export const FinanceSummarySchema = z.object({
   income_cents: z.number().int(),
   expense_cents: z.number().int(),
   balance_cents: z.number().int(),
+  // Despesas do mês ainda a vencer (data futura, dentro do mês corrente).
+  upcoming_expense_cents: z.number().int().default(0),
 });
 export type FinanceSummary = z.infer<typeof FinanceSummarySchema>;

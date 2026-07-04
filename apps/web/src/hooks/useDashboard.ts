@@ -1,6 +1,8 @@
 import { useMemo } from "react";
 import {
+  addDays,
   eachDayOfInterval,
+  endOfMonth,
   format,
   isSameDay,
   isToday,
@@ -31,10 +33,11 @@ export interface DashboardData {
   series: DaySeriesPoint[];
   pendingTasks: Task[];
   todaysTasks: Task[];
+  overdueTasks: Task[];
   todaysEvents: CalendarEvent[];
   eventsToday: number;
-  upcomingEvents: CalendarEvent[];
-  upcomingPayments: Transaction[];
+  upcomingPayments: Transaction[]; // recebimentos (receitas) do mês
+  upcomingExpenses: Transaction[]; // vencimentos (despesas) da semana
 }
 
 function buildSeries(txs: Transaction[], days = 14): DaySeriesPoint[] {
@@ -74,13 +77,6 @@ export function useDashboard(): DashboardData {
 
     const eventList = events.data ?? [];
     const todaysEvents = eventList.filter((e) => isToday(new Date(e.starts_at)));
-    // Próximos eventos: a partir de amanhã, nos próximos 7 dias.
-    const in7Days = new Date();
-    in7Days.setDate(in7Days.getDate() + 7);
-    const upcomingEvents = eventList.filter((e) => {
-      const d = new Date(e.starts_at);
-      return !isToday(d) && d <= in7Days;
-    });
 
     // Tarefas do dia: pendentes com vencimento até hoje (hoje + atrasadas).
     const todayStr = format(new Date(), "yyyy-MM-dd");
@@ -90,11 +86,37 @@ export function useDashboard(): DashboardData {
         t.due_date != null &&
         format(new Date(t.due_date), "yyyy-MM-dd") <= todayStr,
     );
+    const overdueTasks = taskList.filter(
+      (t) =>
+        t.status !== "done" &&
+        t.due_date != null &&
+        format(new Date(t.due_date), "yyyy-MM-dd") < todayStr,
+    );
 
-    // Recebimentos/pagamentos agendados: transações com data futura.
-    // Mesma fonte do Financeiro, então dashboard e aba ficam sincronizados.
+    // Recebimentos (RECEITAS) agendados do MÊS atual: entre amanhã e o fim do
+    // mês corrente. Os de meses seguintes ficam só no Financeiro.
+    const endOfMonthStr = format(endOfMonth(new Date()), "yyyy-MM-dd");
     const upcomingPayments = (txs.data ?? [])
-      .filter((t) => t.occurred_on > todayStr)
+      .filter(
+        (t) =>
+          !t.savings &&
+          t.kind === "income" &&
+          t.occurred_on > todayStr &&
+          t.occurred_on <= endOfMonthStr,
+      )
+      .sort((a, b) => a.occurred_on.localeCompare(b.occurred_on))
+      .slice(0, 6);
+
+    // Vencimentos (DESPESAS) da SEMANA: de hoje até 7 dias à frente.
+    const weekAheadStr = format(addDays(new Date(), 7), "yyyy-MM-dd");
+    const upcomingExpenses = (txs.data ?? [])
+      .filter(
+        (t) =>
+          !t.savings &&
+          t.kind === "expense" &&
+          t.occurred_on >= todayStr &&
+          t.occurred_on <= weekAheadStr,
+      )
       .sort((a, b) => a.occurred_on.localeCompare(b.occurred_on))
       .slice(0, 6);
 
@@ -110,13 +132,14 @@ export function useDashboard(): DashboardData {
       tasksTotal,
       tasksDone,
       tasksPct,
-      series: buildSeries(txs.data ?? []),
+      series: buildSeries((txs.data ?? []).filter((t) => !t.savings)),
       pendingTasks: taskList.filter((t) => t.status !== "done"),
       todaysTasks,
+      overdueTasks,
       todaysEvents,
       eventsToday: todaysEvents.length,
-      upcomingEvents,
       upcomingPayments,
+      upcomingExpenses,
     };
   }, [
     tasks.data,
