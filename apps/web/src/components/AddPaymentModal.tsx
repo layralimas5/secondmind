@@ -112,12 +112,12 @@ export function AddPaymentModal({
 
         <div>
           <label className="label" htmlFor="add-note">
-            Condição / observação
+            Nome / observação
           </label>
           <input
             id="add-note"
             className="input"
-            placeholder="Ex.: 50% à vista · até sair a obra · entrada"
+            placeholder="Ex.: Entrada · Parcela de julho · 50% à vista"
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />

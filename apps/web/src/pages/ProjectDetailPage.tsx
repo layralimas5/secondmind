@@ -60,6 +60,9 @@ export function ProjectDetailPage() {
   }
 
   const p = project.data;
+  const isMonthly = p.billing_type === "monthly";
+  const isNone = p.billing_type === "none";
+  const billingDay = p.billing_day ?? Number(p.started_on.slice(8, 10));
   const clientName = client.data?.name ?? "Cliente";
   const list = payments.data ?? [];
   const t = todayISO();
@@ -110,28 +113,51 @@ export function ProjectDetailPage() {
               <span className="rounded-full bg-white/5 px-2.5 py-0.5 text-xs text-zinc-400">
                 {PROJECT_STATUS_LABELS[p.status]}
               </span>
-              <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-0.5 text-xs text-accent">
-                {p.payment_method === "credito" ? (
-                  <CreditCard size={12} />
-                ) : (
+              {isMonthly ? (
+                <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-0.5 text-xs text-accent">
                   <Banknote size={12} />
-                )}
-                {PAYMENT_METHOD_LABELS[p.payment_method]}
-                {p.payment_method === "credito" &&
-                  p.installments > 1 &&
-                  ` ${p.installments}x`}
-              </span>
+                  {formatCurrency(p.monthly_amount_cents)}/mês
+                </span>
+              ) : isNone ? (
+                <span className="rounded-full bg-white/5 px-2.5 py-0.5 text-xs text-zinc-400">
+                  Sem cobrança
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2.5 py-0.5 text-xs text-accent">
+                  {p.payment_method === "credito" ? (
+                    <CreditCard size={12} />
+                  ) : (
+                    <Banknote size={12} />
+                  )}
+                  {PAYMENT_METHOD_LABELS[p.payment_method]}
+                  {p.payment_method === "credito" &&
+                    p.installments > 1 &&
+                    ` ${p.installments}x`}
+                </span>
+              )}
             </div>
             <p className="mt-1 text-sm text-zinc-500">
-              Início {formatDateBR(p.started_on)}
-              {p.payment_method === "credito" && p.installments > 1 && (
+              {isMonthly ? "Início do contrato" : "Início"}{" "}
+              {formatDateBR(p.started_on)}
+              {isMonthly && (
                 <>
-                  {" · "}Cliente paga {p.installments}x de{" "}
-                  {formatCurrency(
-                    Math.round(p.total_amount_cents / p.installments),
-                  )}
+                  {" · "}Cobrança dia {billingDay}
+                  {p.recurrence_until
+                    ? ` · até ${formatDateBR(p.recurrence_until)}`
+                    : " · sem fim"}
                 </>
               )}
+              {!isMonthly &&
+                !isNone &&
+                p.payment_method === "credito" &&
+                p.installments > 1 && (
+                  <>
+                    {" · "}Cliente paga {p.installments}x de{" "}
+                    {formatCurrency(
+                      Math.round(p.total_amount_cents / p.installments),
+                    )}
+                  </>
+                )}
             </p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
@@ -153,27 +179,41 @@ export function ProjectDetailPage() {
           </p>
         )}
 
-        {/* Progresso */}
-        <div className="mt-5">
-          <div className="mb-1.5 flex items-center justify-between text-sm">
-            <span className="text-zinc-400">
-              Recebido{" "}
-              <span className="font-medium text-success">
-                {formatCurrency(paid)}
-              </span>{" "}
-              de {formatCurrency(p.total_amount_cents)}
-            </span>
-            <span className="font-medium text-zinc-200">{pct}%</span>
+        {/* Progresso (barra só faz sentido com valor total fixo) */}
+        {isNone ? (
+          <p className="mt-5 text-sm text-zinc-500">
+            Projeto sem cobrança — já pago ou incluso em outro.
+          </p>
+        ) : isMonthly ? (
+          <p className="mt-5 text-sm text-zinc-400">
+            Recebido{" "}
+            <span className="font-medium text-success">
+              {formatCurrency(paid)}
+            </span>{" "}
+            até agora
+          </p>
+        ) : (
+          <div className="mt-5">
+            <div className="mb-1.5 flex items-center justify-between text-sm">
+              <span className="text-zinc-400">
+                Recebido{" "}
+                <span className="font-medium text-success">
+                  {formatCurrency(paid)}
+                </span>{" "}
+                de {formatCurrency(p.total_amount_cents)}
+              </span>
+              <span className="font-medium text-zinc-200">{pct}%</span>
+            </div>
+            <div className="h-2 overflow-hidden rounded-full bg-white/5">
+              <motion.div
+                className="h-full rounded-full bg-accent"
+                initial={{ width: 0 }}
+                animate={{ width: `${pct}%` }}
+                transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
+              />
+            </div>
           </div>
-          <div className="h-2 overflow-hidden rounded-full bg-white/5">
-            <motion.div
-              className="h-full rounded-full bg-accent"
-              initial={{ width: 0 }}
-              animate={{ width: `${pct}%` }}
-              transition={{ duration: 0.6, ease: [0.16, 1, 0.3, 1] }}
-            />
-          </div>
-        </div>
+        )}
       </div>
 
       {/* Cobranças */}

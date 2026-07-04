@@ -3,6 +3,24 @@ import { z } from "zod";
 export const ProjectStatus = z.enum(["open", "done", "canceled"]);
 export type ProjectStatus = z.infer<typeof ProjectStatus>;
 
+/**
+ * Como o projeto é cobrado:
+ * - one_off: valor único (entrada + parcelas ou cobranças manuais).
+ * - monthly: mensalidade recorrente (assinatura/contrato mensal).
+ * - none: sem cobrança / já pago (não gera recebível).
+ */
+export const BillingType = z.enum(["one_off", "monthly", "none"]);
+export type BillingType = z.infer<typeof BillingType>;
+
+export const BILLING_TYPE_LABELS: Record<BillingType, string> = {
+  one_off: "Valor único",
+  monthly: "Mensalidade",
+  none: "Sem cobrança / já pago",
+};
+
+/** Quantos meses de recebíveis mantemos gerados à frente para mensalidades. */
+export const RECURRING_HORIZON_MONTHS = 12;
+
 export const PaymentKind = z.enum(["entrada", "parcela"]);
 export type PaymentKind = z.infer<typeof PaymentKind>;
 
@@ -25,6 +43,11 @@ export const ProjectSchema = z.object({
   status: ProjectStatus.default("open"),
   payment_method: PaymentMethod.default("debito"),
   installments: z.number().int().nonnegative().default(1),
+  // Cobrança recorrente (mensalidade).
+  billing_type: BillingType.default("one_off"),
+  monthly_amount_cents: z.number().int().nonnegative().default(0),
+  billing_day: z.number().int().min(1).max(31).nullable().default(null),
+  recurrence_until: z.string().date().nullable().default(null),
   started_on: z.string().date(),
   created_at: z.string().datetime({ offset: true }),
   updated_at: z.string().datetime({ offset: true }),
@@ -71,6 +94,11 @@ export const CreateProjectInput = z.object({
   entrada_cents: z.number().int().nonnegative().default(0),
   installments: z.number().int().min(0).max(120).default(1),
   started_on: z.string().date(),
+  // Tipo de cobrança + campos da mensalidade (quando billing_type = monthly).
+  billing_type: BillingType.default("one_off"),
+  monthly_amount_cents: z.number().int().nonnegative().default(0),
+  billing_day: z.number().int().min(1).max(31).nullable().optional(),
+  recurrence_until: z.string().date().nullable().optional(),
   // Modo manual: cobranças montadas à mão. Se presente, ignora o schedule automático.
   charges: z.array(ChargeDraftSchema).optional(),
 });
@@ -168,4 +196,65 @@ export function generateSchedule(input: {
   }
 
   return items;
+}
+
+/** Soma `months` a uma data YYYY-MM-DD, preservando o dia (público). */
+export function addMonthsISO(iso: string, months: number): string {
+  return addMonths(iso, months);
+}
+
+function lastDayOfMonth(year: number, month0: number): number {
+  return new Date(Date.UTC(year, month0 + 1, 0)).getUTCDate();
+}
+
+function ymd(year: number, month0: number, day: number): string {
+  return `${year}-${String(month0 + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Datas de vencimento de uma mensalidade, uma por mês.
+ *
+ * A cobrança cai no `billingDay` de cada mês (ou no dia do início, se não
+ * informado), começando no mês de `startOn` — pulando para o mês seguinte se o
+ * dia já passou. Gera até `throughOn` (horizonte) e nunca depois de `until`.
+ * `fromAfter` permite gerar só o que falta (idempotência na renovação).
+ */
+export function monthlyDueDates(opts: {
+  startOn: string; // YYYY-MM-DD — início do contrato
+  billingDay?: number | null; // 1..31 (padrão: dia do início)
+  until?: string | null; // YYYY-MM-DD inclusivo, ou null = indefinido
+  throughOn: string; // YYYY-MM-DD — não gera além disto
+  fromAfter?: string | null; // só datas > isto (renovação)
+}): string[] {
+  const { startOn, throughOn } = opts;
+  const parts = startOn.split("-").map(Number);
+  const sy = parts[0] ?? 1970;
+  const sm0 = (parts[1] ?? 1) - 1;
+  const sd = parts[2] ?? 1;
+  const day = opts.billingDay ?? sd;
+
+  let y = sy;
+  let m0 = sm0;
+  // Se o primeiro vencimento no mês de início já passou, começa no mês seguinte.
+  if (ymd(y, m0, Math.min(day, lastDayOfMonth(y, m0))) < startOn) {
+    m0 += 1;
+    if (m0 > 11) {
+      m0 = 0;
+      y += 1;
+    }
+  }
+
+  const out: string[] = [];
+  for (let i = 0; i < 600; i++) {
+    const due = ymd(y, m0, Math.min(day, lastDayOfMonth(y, m0)));
+    if (opts.until && due > opts.until) break;
+    if (due > throughOn) break;
+    if (!opts.fromAfter || due > opts.fromAfter) out.push(due);
+    m0 += 1;
+    if (m0 > 11) {
+      m0 = 0;
+      y += 1;
+    }
+  }
+  return out;
 }

@@ -18,7 +18,12 @@ import {
   CLIENT_STATUS_LABELS,
   PAYMENT_METHOD_LABELS,
   PROJECT_STATUS_LABELS,
+  BILLING_TYPE_LABELS,
   generateSchedule,
+  monthlyDueDates,
+  addMonthsISO,
+  RECURRING_HORIZON_MONTHS,
+  type BillingType,
   type PaymentMethod,
   type Project,
   type ProjectPayment,
@@ -63,6 +68,8 @@ function ProjectCard({
   const total = project.total_amount_cents;
   const pct = total > 0 ? Math.round((paid / total) * 100) : 0;
   const paidCount = payments.filter(realized).length;
+  const isMonthly = project.billing_type === "monthly";
+  const isNone = project.billing_type === "none";
 
   return (
     <motion.div
@@ -83,17 +90,28 @@ function ProjectCard({
               <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
                 {PROJECT_STATUS_LABELS[project.status]}
               </span>
-              <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent">
-                {project.payment_method === "credito" ? (
-                  <CreditCard size={11} />
-                ) : (
+              {isMonthly ? (
+                <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent">
                   <Banknote size={11} />
-                )}
-                {PAYMENT_METHOD_LABELS[project.payment_method]}
-                {project.payment_method === "credito" &&
-                  project.installments > 1 &&
-                  ` ${project.installments}x`}
-              </span>
+                  {formatCurrency(project.monthly_amount_cents)}/mês
+                </span>
+              ) : isNone ? (
+                <span className="rounded-full bg-white/5 px-2 py-0.5 text-[11px] text-zinc-400">
+                  Sem cobrança
+                </span>
+              ) : (
+                <span className="flex items-center gap-1 rounded-full bg-accent/10 px-2 py-0.5 text-[11px] text-accent">
+                  {project.payment_method === "credito" ? (
+                    <CreditCard size={11} />
+                  ) : (
+                    <Banknote size={11} />
+                  )}
+                  {PAYMENT_METHOD_LABELS[project.payment_method]}
+                  {project.payment_method === "credito" &&
+                    project.installments > 1 &&
+                    ` ${project.installments}x`}
+                </span>
+              )}
             </div>
             <p className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-zinc-500">
               {companyName && (
@@ -123,30 +141,51 @@ function ProjectCard({
           </div>
         </div>
 
-        {/* Progresso */}
-        <div className="mt-4">
-          <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span className="text-zinc-500">
+        {isNone ? (
+          <p className="mt-4 border-t border-white/5 pt-2 text-xs text-zinc-500">
+            Sem cobrança — já pago ou incluso em outro projeto.
+          </p>
+        ) : isMonthly ? (
+          <>
+            <div className="mt-4 text-xs text-zinc-500">
               Recebido{" "}
               <span className="font-medium text-success">
                 {formatCurrency(paid)}
               </span>{" "}
-              de {formatCurrency(total)}
-            </span>
-            <span className="font-medium text-zinc-300">{pct}%</span>
-          </div>
-          <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
-            <div
-              className="h-full rounded-full bg-accent"
-              style={{ width: `${pct}%` }}
-            />
-          </div>
-        </div>
+              até agora
+            </div>
+            <p className="mt-3 border-t border-white/5 pt-2 text-xs text-zinc-500">
+              {paidCount} mês(es) recebido(s) · {payments.length} agendado(s)
+            </p>
+          </>
+        ) : (
+          <>
+            {/* Progresso */}
+            <div className="mt-4">
+              <div className="mb-1.5 flex items-center justify-between text-xs">
+                <span className="text-zinc-500">
+                  Recebido{" "}
+                  <span className="font-medium text-success">
+                    {formatCurrency(paid)}
+                  </span>{" "}
+                  de {formatCurrency(total)}
+                </span>
+                <span className="font-medium text-zinc-300">{pct}%</span>
+              </div>
+              <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
+                <div
+                  className="h-full rounded-full bg-accent"
+                  style={{ width: `${pct}%` }}
+                />
+              </div>
+            </div>
 
-        <p className="mt-3 border-t border-white/5 pt-2 text-xs text-zinc-500">
-          {payments.length} cobrança{payments.length === 1 ? "" : "s"} ·{" "}
-          {paidCount} recebida{paidCount === 1 ? "" : "s"}
-        </p>
+            <p className="mt-3 border-t border-white/5 pt-2 text-xs text-zinc-500">
+              {payments.length} cobrança{payments.length === 1 ? "" : "s"} ·{" "}
+              {paidCount} recebida{paidCount === 1 ? "" : "s"}
+            </p>
+          </>
+        )}
       </Link>
     </motion.div>
   );
@@ -171,9 +210,14 @@ export function ClientDetailPage() {
 
   const [showForm, setShowForm] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
+  const [billingType, setBillingType] = useState<BillingType>("one_off");
   const [mode, setMode] = useState<"auto" | "manual">("auto");
   const [title, setTitle] = useState("");
   const [total, setTotal] = useState("");
+  // Mensalidade (billingType = monthly).
+  const [monthly, setMonthly] = useState("");
+  const [billingDay, setBillingDay] = useState("");
+  const [durationMonths, setDurationMonths] = useState("");
   const [method, setMethod] = useState<PaymentMethod>("debito");
   const [entrada, setEntrada] = useState("");
   const [entradaPct, setEntradaPct] = useState(false);
@@ -252,7 +296,28 @@ export function ClientDetailPage() {
     });
   }, [mode, method, total, entradaCents, installments, startOn]);
 
+  const monthlyCents = useMemo(() => parseReaisToCents(monthly), [monthly]);
+
+  // Fim da recorrência: nº de meses a partir do início (vazio = indefinida).
+  const recurrenceUntil = useMemo(() => {
+    const n = Number(durationMonths);
+    if (!durationMonths || !Number.isFinite(n) || n <= 0) return null;
+    return addMonthsISO(startOn, Math.floor(n) - 1);
+  }, [durationMonths, startOn]);
+
+  // Pré-visualização das mensalidades geradas até o horizonte.
+  const monthlyPreview = useMemo(() => {
+    if (billingType !== "monthly" || monthlyCents <= 0) return null;
+    return monthlyDueDates({
+      startOn,
+      billingDay: billingDay ? Number(billingDay) : null,
+      until: recurrenceUntil,
+      throughOn: addMonthsISO(todayISO(), RECURRING_HORIZON_MONTHS),
+    });
+  }, [billingType, monthlyCents, startOn, billingDay, recurrenceUntil]);
+
   function resetForm() {
+    setBillingType("one_off");
     setMode("auto");
     setTitle("");
     setTotal("");
@@ -260,6 +325,9 @@ export function ClientDetailPage() {
     setEntrada("");
     setEntradaPct(false);
     setInstallments("1");
+    setMonthly("");
+    setBillingDay("");
+    setDurationMonths("");
     setStartOn(todayISO());
     setCompanyId("");
     setManualCharges([
@@ -271,6 +339,41 @@ export function ClientDetailPage() {
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
+
+    if (billingType === "monthly") {
+      if (monthlyCents <= 0) return;
+      await createProject.mutateAsync({
+        title: title.trim(),
+        company_id: companyId || null,
+        total_amount_cents: 0,
+        payment_method: method,
+        entrada_cents: 0,
+        installments: 0,
+        started_on: startOn,
+        billing_type: "monthly",
+        monthly_amount_cents: monthlyCents,
+        billing_day: billingDay ? Number(billingDay) : null,
+        recurrence_until: recurrenceUntil,
+      });
+      resetForm();
+      return;
+    }
+
+    if (billingType === "none") {
+      await createProject.mutateAsync({
+        title: title.trim(),
+        company_id: companyId || null,
+        total_amount_cents: parseReaisToCents(total),
+        payment_method: method,
+        entrada_cents: 0,
+        installments: 0,
+        started_on: startOn,
+        billing_type: "none",
+        monthly_amount_cents: 0,
+      });
+      resetForm();
+      return;
+    }
 
     if (mode === "manual") {
       const charges = manualCharges
@@ -292,6 +395,8 @@ export function ClientDetailPage() {
         entrada_cents: 0,
         installments: 0,
         started_on: startOn,
+        billing_type: "one_off",
+        monthly_amount_cents: 0,
         charges,
       });
     } else {
@@ -305,6 +410,8 @@ export function ClientDetailPage() {
         entrada_cents: method === "credito" ? 0 : entradaCents,
         installments: Number(installments) || 0,
         started_on: startOn,
+        billing_type: "one_off",
+        monthly_amount_cents: 0,
       });
     }
     resetForm();
@@ -476,6 +583,32 @@ export function ClientDetailPage() {
                     </p>
                   )}
                 </div>
+                {/* Tipo de cobrança */}
+                <div>
+                  <span className="label">Tipo de cobrança</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    {(["one_off", "monthly", "none"] as BillingType[]).map(
+                      (b) => (
+                        <button
+                          key={b}
+                          type="button"
+                          onClick={() => setBillingType(b)}
+                          className={cn(
+                            "rounded-lg border px-2 py-2 text-center text-xs leading-tight transition-colors",
+                            billingType === b
+                              ? "border-accent/40 bg-accent/10 text-white"
+                              : "border-white/10 text-zinc-400 hover:bg-white/5",
+                          )}
+                        >
+                          {BILLING_TYPE_LABELS[b]}
+                        </button>
+                      ),
+                    )}
+                  </div>
+                </div>
+
+                {billingType === "one_off" && (
+                  <>
                 {/* Forma de pagamento */}
                 <div>
                   <span className="label">Forma de pagamento</span>
@@ -708,10 +841,115 @@ export function ClientDetailPage() {
                   </div>
                 )}
 
+                  </>
+                )}
+
+                {billingType === "monthly" && (
+                  <div className="space-y-4">
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <div>
+                        <label className="label" htmlFor="p-monthly">
+                          Valor mensal (R$) *
+                        </label>
+                        <input
+                          id="p-monthly"
+                          className="input"
+                          inputMode="decimal"
+                          placeholder="0,00"
+                          value={monthly}
+                          onChange={(e) => setMonthly(e.target.value)}
+                          required
+                        />
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="p-billing-day">
+                          Dia de cobrança
+                        </label>
+                        <input
+                          id="p-billing-day"
+                          type="number"
+                          min={1}
+                          max={31}
+                          className="input"
+                          placeholder="dia do início"
+                          value={billingDay}
+                          onChange={(e) => setBillingDay(e.target.value)}
+                        />
+                      </div>
+                      <div>
+                        <label className="label" htmlFor="p-duration">
+                          Duração (meses)
+                        </label>
+                        <input
+                          id="p-duration"
+                          type="number"
+                          min={1}
+                          max={120}
+                          className="input"
+                          placeholder="vazio = sem fim"
+                          value={durationMonths}
+                          onChange={(e) => setDurationMonths(e.target.value)}
+                        />
+                      </div>
+                    </div>
+                    <p className="flex items-center gap-1.5 text-xs text-accent">
+                      <Banknote size={13} />
+                      {durationMonths
+                        ? `Mensalidade por ${durationMonths} mês(es).`
+                        : "Mensalidade sem fim — o sistema renova os recebíveis automaticamente."}
+                    </p>
+                    {monthlyPreview && monthlyPreview.length > 0 && (
+                      <div className="rounded-xl border border-white/5 bg-white/[0.02] p-3">
+                        <p className="mb-2 text-xs font-medium text-zinc-400">
+                          Próximos recebimentos de {formatCurrency(monthlyCents)}
+                          /mês — {monthlyPreview.length} agendado(s)
+                        </p>
+                        <div className="flex flex-wrap gap-2">
+                          {monthlyPreview.slice(0, 6).map((due) => (
+                            <span
+                              key={due}
+                              className="rounded-lg bg-white/5 px-2.5 py-1 text-xs text-zinc-300"
+                            >
+                              {formatDateBR(due)}
+                            </span>
+                          ))}
+                          {monthlyPreview.length > 6 && (
+                            <span className="rounded-lg px-2.5 py-1 text-xs text-zinc-500">
+                              +{monthlyPreview.length - 6}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {billingType === "none" && (
+                  <div className="space-y-4">
+                    <p className="text-xs text-zinc-400">
+                      Este projeto não gera cobrança (já pago ou incluso em
+                      outro). Ele aparece normalmente na ficha e no CRM.
+                    </p>
+                    <div>
+                      <label className="label" htmlFor="p-value-info">
+                        Valor (opcional, só para registro)
+                      </label>
+                      <input
+                        id="p-value-info"
+                        className="input"
+                        inputMode="decimal"
+                        placeholder="0,00"
+                        value={total}
+                        onChange={(e) => setTotal(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                )}
+
                 {/* Data de início (registro do projeto) */}
                 <div>
                   <label className="label" htmlFor="p-start">
-                    Data de início
+                    {billingType === "monthly" ? "Início do contrato" : "Data de início"}
                   </label>
                   <input
                     id="p-start"
