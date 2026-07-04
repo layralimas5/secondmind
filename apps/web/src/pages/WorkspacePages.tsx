@@ -5,7 +5,6 @@ import {
   Banknote,
   Building2,
   CreditCard,
-  FolderKanban,
   GripVertical,
   User,
 } from "lucide-react";
@@ -18,7 +17,6 @@ import {
   type ProjectStatus,
 } from "@secondmind/shared";
 import { PageHeader, Spinner } from "@/components/ui";
-import { ModulePlaceholder } from "@/components/ModulePlaceholder";
 import {
   useAllProjects,
   useAllPayments,
@@ -28,21 +26,6 @@ import {
 import { useClients } from "@/hooks/useClients";
 import { formatCurrency, todayISO } from "@/lib/format";
 import { cn } from "@/lib/cn";
-
-export function ProjetosPage() {
-  return (
-    <ModulePlaceholder
-      title="Projetos"
-      subtitle="Acompanhe seus projetos e entregas."
-      icon={<FolderKanban size={26} />}
-      bullets={[
-        "Criar projetos com status, prazos e responsáveis",
-        "Quadro kanban e visão de progresso",
-        "Vincular tarefas e clientes a cada projeto",
-      ]}
-    />
-  );
-}
 
 const COLUMNS: { status: ProjectStatus; label: string; accent: string }[] = [
   { status: "open", label: "Em andamento", accent: "text-accent" },
@@ -69,6 +52,8 @@ function KanbanCard({
   onDragStart: () => void;
 }) {
   const { project: p } = row;
+  const isMonthly = p.billing_type === "monthly";
+  const isNone = p.billing_type === "none";
   return (
     <motion.div
       layout
@@ -97,31 +82,48 @@ function KanbanCard({
             )}
           </div>
           <div className="mt-2 flex items-center gap-1 text-[11px] text-zinc-500">
-            {p.payment_method === "credito" ? (
-              <CreditCard size={11} />
+            {isMonthly ? (
+              <>
+                <Banknote size={11} />
+                {formatCurrency(p.monthly_amount_cents)}/mês
+              </>
+            ) : isNone ? (
+              <span>Sem cobrança</span>
             ) : (
-              <Banknote size={11} />
+              <>
+                {p.payment_method === "credito" ? (
+                  <CreditCard size={11} />
+                ) : (
+                  <Banknote size={11} />
+                )}
+                {PAYMENT_METHOD_LABELS[p.payment_method]}
+              </>
             )}
-            {PAYMENT_METHOD_LABELS[p.payment_method]}
           </div>
-          {/* Progresso */}
-          <div className="mt-2">
-            <div className="mb-1 flex items-center justify-between text-[11px]">
-              <span className="text-zinc-500">
-                <span className="font-medium text-success">
-                  {formatCurrency(row.received)}
-                </span>{" "}
-                / {formatCurrency(row.total)}
-              </span>
-              <span className="font-medium text-zinc-400">{row.pct}%</span>
+          {/* Progresso (não se aplica a projeto sem cobrança) */}
+          {!isNone && (
+            <div className="mt-2">
+              <div className="mb-1 flex items-center justify-between text-[11px]">
+                <span className="text-zinc-500">
+                  <span className="font-medium text-success">
+                    {formatCurrency(row.received)}
+                  </span>
+                  {isMonthly ? " recebido" : ` / ${formatCurrency(row.total)}`}
+                </span>
+                {!isMonthly && (
+                  <span className="font-medium text-zinc-400">{row.pct}%</span>
+                )}
+              </div>
+              {!isMonthly && (
+                <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
+                  <div
+                    className="h-full rounded-full bg-accent"
+                    style={{ width: `${row.pct}%` }}
+                  />
+                </div>
+              )}
             </div>
-            <div className="h-1.5 overflow-hidden rounded-full bg-white/5">
-              <div
-                className="h-full rounded-full bg-accent"
-                style={{ width: `${row.pct}%` }}
-              />
-            </div>
-          </div>
+          )}
         </div>
       </div>
     </motion.div>

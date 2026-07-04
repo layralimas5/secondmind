@@ -11,7 +11,7 @@ type Leaf = { kind: "link"; to: string; label: string; end?: boolean };
 type Group = {
   kind: "group";
   label: string;
-  children: { to: string; label: string }[];
+  children: { to: string; label: string; end?: boolean }[];
 };
 type Item = Leaf | Group;
 
@@ -22,7 +22,15 @@ const NAV: Item[] = [
   { kind: "link", to: "/tarefas", label: "Tarefas" },
   { kind: "link", to: "/financeiro", label: "Financeiro pessoal" },
   { kind: "link", to: "/rotina", label: "Rotina" },
-  { kind: "link", to: "/projetos", label: "Projetos" },
+  { kind: "link", to: "/metas", label: "Metas" },
+  {
+    kind: "group",
+    label: "Projetos",
+    children: [
+      { to: "/projetos", label: "Visão geral", end: true },
+      { to: "/projetos/kanban", label: "Kanban" },
+    ],
+  },
   {
     kind: "group",
     label: "Workspace",

@@ -10,13 +10,17 @@ import { AgendaPage } from "@/pages/AgendaPage";
 import { TasksPage } from "@/pages/TasksPage";
 import { FinancePage } from "@/pages/FinancePage";
 import { RotinaPage } from "@/pages/RotinaPage";
+import { GoalsPage } from "@/pages/GoalsPage";
 import { ApisPage } from "@/pages/ApisPage";
 import { SettingsPage } from "@/pages/SettingsPage";
-import { ProjetosPage, CrmPage } from "@/pages/WorkspacePages";
+import { CrmPage } from "@/pages/WorkspacePages";
 import { ClientesPage } from "@/pages/ClientesPage";
 import { ClientDetailPage } from "@/pages/ClientDetailPage";
 import { ProjectDetailPage } from "@/pages/ProjectDetailPage";
 import { WorkspaceFinanceiroPage } from "@/pages/WorkspaceFinanceiroPage";
+import { VenturesDashboardPage } from "@/pages/VenturesDashboardPage";
+import { VenturesKanbanPage } from "@/pages/VenturesKanbanPage";
+import { VentureDetailPage } from "@/pages/VentureDetailPage";
 
 export function App() {
   const { session, loading } = useAuth();
@@ -51,7 +55,10 @@ export function App() {
           <Route path="/tasks" element={<Navigate to="/tarefas" replace />} />
           <Route path="/financeiro" element={<FinancePage />} />
           <Route path="/rotina" element={<RotinaPage />} />
-          <Route path="/projetos" element={<ProjetosPage />} />
+          <Route path="/metas" element={<GoalsPage />} />
+          <Route path="/projetos" element={<VenturesDashboardPage />} />
+          <Route path="/projetos/kanban" element={<VenturesKanbanPage />} />
+          <Route path="/projetos/:id" element={<VentureDetailPage />} />
           <Route path="/workspace/crm" element={<CrmPage />} />
           <Route
             path="/workspace/financeiro"

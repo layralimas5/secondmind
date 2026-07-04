@@ -2,6 +2,8 @@ export * from "./profile.js";
 export * from "./task.js";
 export * from "./client.js";
 export * from "./project.js";
+export * from "./venture.js";
+export * from "./goal.js";
 export * from "./routine.js";
 export * from "./finance.js";
 export * from "./calendar.js";
