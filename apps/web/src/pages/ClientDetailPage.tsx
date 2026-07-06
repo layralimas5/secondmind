@@ -39,6 +39,8 @@ import {
   useDeleteClientCompany,
 } from "@/hooks/useProjects";
 import { ProjectEditModal } from "@/components/ProjectEditModal";
+import { WorkspaceTaskList } from "@/components/WorkspaceTaskList";
+import { useClientTasks } from "@/hooks/useTasks";
 import {
   formatCurrency,
   parseReaisToCents,
@@ -207,6 +209,7 @@ export function ClientDetailPage() {
   const companies = useClientCompanies(id);
   const createCompany = useCreateClientCompany(id);
   const deleteCompany = useDeleteClientCompany(id);
+  const tasks = useClientTasks(id);
 
   const [showForm, setShowForm] = useState(false);
   const [editingProject, setEditingProject] = useState<Project | null>(null);
@@ -1006,6 +1009,28 @@ export function ClientDetailPage() {
           ))}
         </div>
       )}
+
+      {/* Tarefas do cliente (todas — com ou sem projeto). Criadas na aba Tarefas. */}
+      <SectionCard
+        title="Tarefas"
+        action={
+          (tasks.data ?? []).length > 0 ? (
+            <span className="text-sm text-zinc-500">
+              {(tasks.data ?? []).filter((t) => t.status !== "done").length}{" "}
+              pendente(s)
+            </span>
+          ) : undefined
+        }
+      >
+        {tasks.isLoading ? (
+          <Spinner />
+        ) : (
+          <WorkspaceTaskList
+            tasks={tasks.data ?? []}
+            emptyHint={`Na aba Tarefas, escolha ${c.name} no campo Cliente ao criar ou editar uma tarefa.`}
+          />
+        )}
+      </SectionCard>
 
       <ProjectEditModal
         open={!!editingProject}

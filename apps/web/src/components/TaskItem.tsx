@@ -1,7 +1,7 @@
 import { isPast, isToday } from "date-fns";
-import { Check, ListChecks, Clock, Trash2 } from "lucide-react";
+import { Briefcase, Check, ListChecks, Clock, Loader, Trash2 } from "lucide-react";
 import type { Task, TaskPriority } from "@secondmind/shared";
-import { formatDayLabel } from "@/lib/format";
+import { formatDayLabel, formatDuration } from "@/lib/format";
 import { useAllSubtasks } from "@/hooks/useTasks";
 
 const PRIORITY_DOT: Record<TaskPriority, string> = {
@@ -11,23 +11,20 @@ const PRIORITY_DOT: Record<TaskPriority, string> = {
   urgent: "bg-danger",
 };
 
-function formatDuration(minutes: number): string {
-  const h = Math.floor(minutes / 60);
-  const m = minutes % 60;
-  if (h > 0) return m > 0 ? `${h}h${String(m).padStart(2, "0")}` : `${h}h`;
-  return `${m}min`;
-}
-
 export function TaskItem({
   task,
   onToggle,
   onDelete,
   onEdit,
+  clientName,
+  projectName,
 }: {
   task: Task;
   onToggle: (t: Task) => void;
   onDelete?: (id: string) => void;
   onEdit?: (t: Task) => void;
+  clientName?: string | null;
+  projectName?: string | null;
 }) {
   const done = task.status === "done";
   const overdue =
@@ -41,7 +38,17 @@ export function TaskItem({
   const subtasksTotal = items.length;
   const subtasksDone = items.filter((s) => s.done).length;
 
+  const inProgress = task.status === "in_progress";
+
+  const clientLabel = clientName
+    ? projectName
+      ? `${clientName} · ${projectName}`
+      : clientName
+    : null;
+
   const hasMeta =
+    inProgress ||
+    Boolean(clientLabel) ||
     Boolean(task.category) ||
     task.estimated_minutes != null ||
     subtasksTotal > 0;
@@ -92,6 +99,16 @@ export function TaskItem({
         )}
         {hasMeta && (
           <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500">
+            {inProgress && (
+              <span className="flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-accent">
+                <Loader size={11} /> Em andamento
+              </span>
+            )}
+            {clientLabel && (
+              <span className="flex items-center gap-1 rounded bg-accent/10 px-1.5 py-0.5 text-accent">
+                <Briefcase size={11} /> {clientLabel}
+              </span>
+            )}
             {task.category && (
               <span className="rounded bg-white/5 px-1.5 py-0.5 text-zinc-400">
                 {task.category}

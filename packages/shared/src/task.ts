@@ -15,6 +15,9 @@ export const TaskSchema = z.object({
   status: TaskStatus.default("todo"),
   priority: TaskPriority.default("medium"),
   category: z.string().max(60).nullable().default(null),
+  // Vínculo opcional com o CRM (tarefa "de cliente"). project_id implica client_id.
+  client_id: z.string().uuid().nullable().default(null),
+  project_id: z.string().uuid().nullable().default(null),
   start_date: z.string().datetime({ offset: true }).nullable().default(null),
   due_date: z.string().datetime({ offset: true }).nullable().default(null),
   estimated_minutes: z.number().int().nonnegative().nullable().default(null),
@@ -31,6 +34,8 @@ export const CreateTaskSchema = z.object({
   status: TaskStatus.optional(),
   priority: TaskPriority.optional(),
   category: z.string().max(60).nullable().optional(),
+  client_id: z.string().uuid().nullable().optional(),
+  project_id: z.string().uuid().nullable().optional(),
   start_date: z.string().datetime({ offset: true }).nullable().optional(),
   due_date: z.string().datetime({ offset: true }).nullable().optional(),
   estimated_minutes: z.number().int().nonnegative().nullable().optional(),

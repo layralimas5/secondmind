@@ -36,6 +36,42 @@ export function useTasks() {
   });
 }
 
+/** Tarefas vinculadas a um cliente (todas as dele, com ou sem projeto). */
+export function useClientTasks(clientId?: string) {
+  return useQuery({
+    queryKey: [...KEY, "client", clientId ?? null],
+    enabled: Boolean(clientId),
+    queryFn: async (): Promise<Task[]> => {
+      const { data, error } = await supabase
+        .from("tasks")
+        .select("*")
+        .eq("client_id", clientId!)
+        .order("status", { ascending: true })
+        .order("due_date", { ascending: true, nullsFirst: false });
+      if (error) throw error;
+      return data as Task[];
+    },
+  });
+}
+
+/** Tarefas vinculadas a um projeto específico. */
+export function useProjectTasks(projectId?: string) {
+  return useQuery({
+    queryKey: [...KEY, "project", projectId ?? null],
+    enabled: Boolean(projectId),
+    queryFn: async (): Promise<Task[]> => {
+      const { data, error } = await supabase
+        .from("tasks")
+        .select("*")
+        .eq("project_id", projectId!)
+        .order("status", { ascending: true })
+        .order("due_date", { ascending: true, nullsFirst: false });
+      if (error) throw error;
+      return data as Task[];
+    },
+  });
+}
+
 export function useCreateTask() {
   const qc = useQueryClient();
   return useMutation({

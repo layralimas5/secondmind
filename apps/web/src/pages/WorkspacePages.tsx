@@ -1,11 +1,13 @@
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
+import { isPast, isToday } from "date-fns";
 import {
   Banknote,
   Building2,
   CreditCard,
   GripVertical,
+  ListTodo,
   User,
 } from "lucide-react";
 import {
@@ -24,6 +26,7 @@ import {
   useUpdateProject,
 } from "@/hooks/useProjects";
 import { useClients } from "@/hooks/useClients";
+import { useTasks } from "@/hooks/useTasks";
 import { formatCurrency, todayISO } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -40,6 +43,8 @@ interface ProjectRow {
   total: number;
   received: number;
   pct: number;
+  taskPending: number;
+  taskOverdue: number;
 }
 
 function KanbanCard({
@@ -100,6 +105,19 @@ function KanbanCard({
               </>
             )}
           </div>
+          {/* Tarefas pendentes vinculadas ao projeto */}
+          {row.taskPending > 0 && (
+            <div className="mt-2 flex items-center gap-1 text-[11px] text-zinc-500">
+              <ListTodo size={11} />
+              {row.taskPending} tarefa{row.taskPending === 1 ? "" : "s"}
+              {row.taskOverdue > 0 && (
+                <span className="text-danger">
+                  {" · "}
+                  {row.taskOverdue} atrasada{row.taskOverdue === 1 ? "" : "s"}
+                </span>
+              )}
+            </div>
+          )}
           {/* Progresso (não se aplica a projeto sem cobrança) */}
           {!isNone && (
             <div className="mt-2">
@@ -135,6 +153,7 @@ export function CrmPage() {
   const payments = useAllPayments();
   const clients = useClients();
   const companies = useAllCompanies();
+  const tasks = useTasks();
   const updateProject = useUpdateProject();
   const navigate = useNavigate();
 
@@ -157,9 +176,24 @@ export function CrmPage() {
         (paidByProject.get(p.project_id) ?? 0) + p.amount_cents,
       );
     }
+    // Tarefas pendentes (e atrasadas) por projeto.
+    const tasksByProject = new Map<string, { pending: number; overdue: number }>();
+    for (const t of tasks.data ?? []) {
+      if (!t.project_id || t.status === "done") continue;
+      const acc = tasksByProject.get(t.project_id) ?? { pending: 0, overdue: 0 };
+      acc.pending += 1;
+      if (
+        t.due_date != null &&
+        !isToday(new Date(t.due_date)) &&
+        isPast(new Date(t.due_date))
+      )
+        acc.overdue += 1;
+      tasksByProject.set(t.project_id, acc);
+    }
     return (projects.data ?? []).map((project: Project) => {
       const total = project.total_amount_cents;
       const received = paidByProject.get(project.id) ?? 0;
+      const taskCounts = tasksByProject.get(project.id);
       return {
         project,
         clientName: project.client_id
@@ -171,9 +205,11 @@ export function CrmPage() {
         total,
         received,
         pct: total > 0 ? Math.round((received / total) * 100) : 0,
+        taskPending: taskCounts?.pending ?? 0,
+        taskOverdue: taskCounts?.overdue ?? 0,
       };
     });
-  }, [projects.data, payments.data, clients.data, companies.data]);
+  }, [projects.data, payments.data, clients.data, companies.data, tasks.data]);
 
   const byStatus = useMemo(() => {
     const map: Record<ProjectStatus, ProjectRow[]> = {

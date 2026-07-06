@@ -28,6 +28,8 @@ import {
 import { ProjectEditModal } from "@/components/ProjectEditModal";
 import { PaymentEditModal } from "@/components/PaymentEditModal";
 import { AddPaymentModal } from "@/components/AddPaymentModal";
+import { WorkspaceTaskList } from "@/components/WorkspaceTaskList";
+import { useProjectTasks } from "@/hooks/useTasks";
 import { formatCurrency, formatDateBR, todayISO } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -43,6 +45,7 @@ export function ProjectDetailPage() {
   const clientId = project.data?.client_id ?? "";
   const client = useClient(clientId);
   const payments = usePaymentsOfProject(id);
+  const tasks = useProjectTasks(id);
   const toggle = useTogglePayment(clientId);
   const remove = useDeleteProject(clientId);
   const removePayment = useDeletePayment(clientId);
@@ -320,6 +323,28 @@ export function ProjectDetailPage() {
               );
             })}
           </div>
+        )}
+      </SectionCard>
+
+      {/* Tarefas vinculadas a este projeto (criadas na aba Tarefas). */}
+      <SectionCard
+        title="Tarefas"
+        action={
+          (tasks.data ?? []).length > 0 ? (
+            <span className="text-sm text-zinc-500">
+              {(tasks.data ?? []).filter((t) => t.status !== "done").length}{" "}
+              pendente(s)
+            </span>
+          ) : undefined
+        }
+      >
+        {tasks.isLoading ? (
+          <Spinner />
+        ) : (
+          <WorkspaceTaskList
+            tasks={tasks.data ?? []}
+            emptyHint={`Na aba Tarefas, vincule uma tarefa a ${clientName} e a este projeto.`}
+          />
         )}
       </SectionCard>
 

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Plus, X } from "lucide-react";
 import type {
   SubtaskDraft,
@@ -13,6 +13,8 @@ import {
   useSubtasks,
   useUpdateTask,
 } from "@/hooks/useTasks";
+import { useClients } from "@/hooks/useClients";
+import { useAllProjects } from "@/hooks/useProjects";
 import { cn } from "@/lib/cn";
 
 const PRIORITIES: { value: TaskPriority; label: string; dot: string }[] = [
@@ -61,12 +63,16 @@ export function TaskModal({
   const replaceSubtasks = useReplaceSubtasks();
   const editing = Boolean(initial);
   const subtasksQuery = useSubtasks(open && initial ? initial.id : undefined);
+  const clientsQuery = useClients();
+  const projectsQuery = useAllProjects();
 
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("medium");
   const [status, setStatus] = useState<TaskStatus>("todo");
   const [category, setCategory] = useState("");
+  const [clientId, setClientId] = useState("");
+  const [projectId, setProjectId] = useState("");
   const [start, setStart] = useState("");
   const [due, setDue] = useState("");
   const [estHours, setEstHours] = useState("");
@@ -92,6 +98,8 @@ export function TaskModal({
       setPriority(initial.priority);
       setStatus(initial.status);
       setCategory(initial.category ?? "");
+      setClientId(initial.client_id ?? "");
+      setProjectId(initial.project_id ?? "");
       setStart(toDateInput(initial.start_date));
       setDue(toDateInput(initial.due_date));
       const mins = initial.estimated_minutes;
@@ -103,6 +111,8 @@ export function TaskModal({
       setPriority("medium");
       setStatus("todo");
       setCategory("");
+      setClientId("");
+      setProjectId("");
       setStart("");
       setDue("");
       setEstHours("");
@@ -140,6 +150,21 @@ export function TaskModal({
     setChecklist((prev) => prev.filter((_, i) => i !== index));
   }
 
+  // Projetos do cliente escolhido (o select de projeto depende do cliente).
+  const clientProjects = useMemo(
+    () =>
+      clientId
+        ? (projectsQuery.data ?? []).filter((p) => p.client_id === clientId)
+        : [],
+    [projectsQuery.data, clientId],
+  );
+
+  function onChangeClient(next: string) {
+    setClientId(next);
+    // Trocar de cliente invalida o projeto selecionado (é de outro cliente).
+    setProjectId("");
+  }
+
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -156,6 +181,9 @@ export function TaskModal({
       priority,
       status,
       category: category.trim() || null,
+      // project_id só faz sentido com um cliente; sem cliente, ambos ficam nulos.
+      client_id: clientId || null,
+      project_id: clientId ? projectId || null : null,
       start_date: toIsoNoon(start),
       due_date: toIsoNoon(due),
       estimated_minutes: totalMinutes > 0 ? totalMinutes : null,
@@ -275,6 +303,49 @@ export function TaskModal({
               {STATUSES.map((s) => (
                 <option key={s.value} value={s.value}>
                   {s.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {/* Vínculo com cliente/projeto (opcional — tarefa "de cliente" no CRM). */}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor="tk-client">
+              Cliente
+            </label>
+            <select
+              id="tk-client"
+              className="input"
+              value={clientId}
+              onChange={(e) => onChangeClient(e.target.value)}
+            >
+              <option value="">Sem cliente (pessoal)</option>
+              {(clientsQuery.data ?? []).map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="tk-project">
+              Projeto
+            </label>
+            <select
+              id="tk-project"
+              className="input"
+              value={projectId}
+              onChange={(e) => setProjectId(e.target.value)}
+              disabled={!clientId}
+            >
+              <option value="">
+                {clientId ? "Sem projeto específico" : "Escolha um cliente antes"}
+              </option>
+              {clientProjects.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.title}
                 </option>
               ))}
             </select>
