@@ -29,12 +29,19 @@ export function useGoals() {
 function inputToRow(input: Partial<GoalInput>) {
   const row: Record<string, unknown> = {};
   if (input.title !== undefined) row.title = input.title.trim();
+  if (input.objective_id !== undefined)
+    row.objective_id = input.objective_id ?? null;
   if (input.description !== undefined)
     row.description = input.description?.trim() || null;
   if (input.category !== undefined)
     row.category = input.category?.trim() || null;
   if (input.status !== undefined) row.status = input.status;
   if (input.progress !== undefined) row.progress = input.progress;
+  if (input.current_value !== undefined)
+    row.current_value = input.current_value ?? null;
+  if (input.target_value !== undefined)
+    row.target_value = input.target_value ?? null;
+  if (input.unit !== undefined) row.unit = input.unit?.trim() || null;
   if (input.target_date !== undefined)
     row.target_date = input.target_date ?? null;
   return row;

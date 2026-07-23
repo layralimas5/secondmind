@@ -1,4 +1,9 @@
-import { format, isToday, isTomorrow } from "date-fns";
+import {
+  differenceInCalendarDays,
+  format,
+  isToday,
+  isTomorrow,
+} from "date-fns";
 import { ptBR } from "date-fns/locale";
 
 export function formatCurrency(cents: number, currency = "BRL"): string {
@@ -49,4 +54,40 @@ export function greeting(date: Date = new Date()): string {
   if (h < 12) return "Bom dia";
   if (h < 18) return "Boa tarde";
   return "Boa noite";
+}
+
+export interface DeadlineInfo {
+  /** "faltam 5 dias", "vence hoje", "atrasado 3 dias"… */
+  label: string;
+  overdue: boolean;
+  /** Vence hoje, amanhã ou nos próximos dias (merece destaque). */
+  soon: boolean;
+  days: number; // negativo quando já passou
+}
+
+/**
+ * Contagem regressiva legível a partir de uma data ("yyyy-MM-dd").
+ * Usa dias de calendário — "vence hoje" mesmo faltando poucas horas.
+ */
+export function deadlineInfo(dateStr: string): DeadlineInfo {
+  const target = new Date(`${dateStr}T00:00:00`);
+  const days = differenceInCalendarDays(target, new Date());
+  if (days < 0) {
+    const n = Math.abs(days);
+    return {
+      label: `atrasado ${n} ${n === 1 ? "dia" : "dias"}`,
+      overdue: true,
+      soon: false,
+      days,
+    };
+  }
+  if (days === 0) return { label: "vence hoje", overdue: false, soon: true, days };
+  if (days === 1)
+    return { label: "vence amanhã", overdue: false, soon: true, days };
+  return {
+    label: `faltam ${days} dias`,
+    overdue: false,
+    soon: days <= 7,
+    days,
+  };
 }

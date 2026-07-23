@@ -86,11 +86,14 @@ export function StatCard({
   value,
   tone = "default",
   icon,
+  hint,
 }: {
   label: string;
   value: string;
   tone?: "default" | "success" | "danger";
   icon?: ReactNode;
+  /** Detalhe curto abaixo do valor (ex.: como o número foi composto). */
+  hint?: string;
 }) {
   const toneClass =
     tone === "success"
@@ -108,6 +111,7 @@ export function StatCard({
       <div className="min-w-0">
         <p className="text-xs text-zinc-500">{label}</p>
         <p className={`truncate text-lg font-semibold ${toneClass}`}>{value}</p>
+        {hint && <p className="truncate text-[11px] text-zinc-600">{hint}</p>}
       </div>
     </div>
   );

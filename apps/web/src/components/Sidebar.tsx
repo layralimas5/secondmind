@@ -22,7 +22,7 @@ const NAV: Item[] = [
   { kind: "link", to: "/tarefas", label: "Tarefas" },
   { kind: "link", to: "/financeiro", label: "Financeiro pessoal" },
   { kind: "link", to: "/rotina", label: "Rotina" },
-  { kind: "link", to: "/metas", label: "Metas" },
+  { kind: "link", to: "/metas", label: "Metas e objetivos" },
   {
     kind: "group",
     label: "Projetos",

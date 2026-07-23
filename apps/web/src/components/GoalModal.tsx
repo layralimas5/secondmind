@@ -1,33 +1,49 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   GOAL_STATUS_LABELS,
   GOAL_STATUSES,
+  goalProgress,
   type Goal,
   type GoalInput,
   type GoalStatus,
 } from "@secondmind/shared";
 import { Modal } from "./Modal";
 import { useCreateGoal, useUpdateGoal } from "@/hooks/useGoals";
+import { useObjectives } from "@/hooks/useObjectives";
 import { todayISO } from "@/lib/format";
 import { cn } from "@/lib/cn";
+
+/** Converte texto do input numérico em número ou null (aceita vírgula). */
+function parseNum(v: string): number | null {
+  const n = Number(v.replace(",", ".").trim());
+  return v.trim() !== "" && Number.isFinite(n) ? n : null;
+}
 
 export function GoalModal({
   open,
   onClose,
   goal,
+  presetObjectiveId,
 }: {
   open: boolean;
   onClose: () => void;
   goal: Goal | null;
+  /** Ao criar a partir de um objetivo, já deixa a meta vinculada a ele. */
+  presetObjectiveId?: string | null;
 }) {
   const create = useCreateGoal();
   const update = useUpdateGoal();
+  const objectives = useObjectives();
   const editing = goal != null;
 
   const [title, setTitle] = useState("");
+  const [objectiveId, setObjectiveId] = useState("");
   const [category, setCategory] = useState("");
   const [status, setStatus] = useState<GoalStatus>("active");
   const [progress, setProgress] = useState(0);
+  const [current, setCurrent] = useState("");
+  const [target, setTarget] = useState("");
+  const [unit, setUnit] = useState("");
   const [targetDate, setTargetDate] = useState("");
   const [description, setDescription] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -37,20 +53,43 @@ export function GoalModal({
     setError(null);
     if (goal) {
       setTitle(goal.title);
+      setObjectiveId(goal.objective_id ?? "");
       setCategory(goal.category ?? "");
       setStatus(goal.status);
       setProgress(goal.progress);
+      setCurrent(goal.current_value != null ? String(goal.current_value) : "");
+      setTarget(goal.target_value != null ? String(goal.target_value) : "");
+      setUnit(goal.unit ?? "");
       setTargetDate(goal.target_date ?? "");
       setDescription(goal.description ?? "");
     } else {
       setTitle("");
+      setObjectiveId(presetObjectiveId ?? "");
       setCategory("");
       setStatus("active");
       setProgress(0);
+      setCurrent("");
+      setTarget("");
+      setUnit("");
       setTargetDate("");
       setDescription("");
     }
-  }, [open, goal]);
+  }, [open, goal, presetObjectiveId]);
+
+  const targetNum = parseNum(target);
+  const measurable = targetNum != null && targetNum > 0;
+
+  // Prévia do progresso: mensurável usa atual/alvo; senão, barra manual.
+  const previewProgress = useMemo(
+    () =>
+      goalProgress({
+        status,
+        progress,
+        current_value: parseNum(current),
+        target_value: targetNum,
+      }),
+    [status, progress, current, targetNum],
+  );
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -61,9 +100,14 @@ export function GoalModal({
     }
     const input: GoalInput = {
       title: title.trim(),
+      objective_id: objectiveId || null,
       category: category.trim() || null,
       status,
-      progress: status === "done" ? 100 : progress,
+      // Progresso manual só importa quando a meta não é mensurável.
+      progress: status === "done" ? 100 : measurable ? 0 : progress,
+      current_value: measurable ? parseNum(current) : null,
+      target_value: measurable ? targetNum : null,
+      unit: measurable ? unit.trim() || null : null,
       target_date: targetDate || null,
       description: description.trim() || null,
     };
@@ -80,6 +124,7 @@ export function GoalModal({
   }
 
   const pending = create.isPending || update.isPending;
+  const objectiveList = objectives.data ?? [];
 
   return (
     <Modal
@@ -95,7 +140,7 @@ export function GoalModal({
           <input
             id="g-title"
             className="input"
-            placeholder="Ex.: Faturar R$20 mil/mês · Correr 5km"
+            placeholder="Ex.: Correr 5km sem parar · Faturar R$20 mil/mês"
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
@@ -104,31 +149,86 @@ export function GoalModal({
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
+            <label className="label" htmlFor="g-objective">
+              Objetivo
+            </label>
+            <select
+              id="g-objective"
+              className="input"
+              value={objectiveId}
+              onChange={(e) => setObjectiveId(e.target.value)}
+            >
+              <option value="">Sem objetivo (meta avulsa)</option>
+              {objectiveList.map((o) => (
+                <option key={o.id} value={o.id}>
+                  {o.title}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
             <label className="label" htmlFor="g-category">
               Área / categoria
             </label>
             <input
               id="g-category"
               className="input"
-              placeholder="Ex.: Financeiro, Saúde, Negócio"
+              placeholder="Ex.: Financeiro, Saúde"
               value={category}
               maxLength={60}
               onChange={(e) => setCategory(e.target.value)}
             />
           </div>
-          <div>
-            <label className="label" htmlFor="g-target">
-              Prazo (data-alvo)
-            </label>
+        </div>
+
+        {/* Valores mensuráveis */}
+        <div>
+          <span className="label">Como medir</span>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
             <input
-              id="g-target"
-              type="date"
               className="input"
-              value={targetDate}
-              min={todayISO()}
-              onChange={(e) => setTargetDate(e.target.value)}
+              inputMode="decimal"
+              placeholder="Atual"
+              aria-label="Valor atual"
+              value={current}
+              onChange={(e) => setCurrent(e.target.value)}
+            />
+            <input
+              className="input"
+              inputMode="decimal"
+              placeholder="Alvo"
+              aria-label="Valor alvo"
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+            />
+            <input
+              className="input col-span-2 sm:col-span-1"
+              placeholder="Unidade (kg, R$, km…)"
+              aria-label="Unidade"
+              maxLength={20}
+              value={unit}
+              onChange={(e) => setUnit(e.target.value)}
             />
           </div>
+          <p className="mt-1 text-[11px] text-zinc-600">
+            {measurable
+              ? "Progresso calculado automaticamente pelo atual ÷ alvo."
+              : "Preencha um alvo para medir sozinho, ou use a barra manual abaixo."}
+          </p>
+        </div>
+
+        <div>
+          <label className="label" htmlFor="g-target-date">
+            Prazo (data-alvo)
+          </label>
+          <input
+            id="g-target-date"
+            type="date"
+            className="input"
+            value={targetDate}
+            min={todayISO()}
+            onChange={(e) => setTargetDate(e.target.value)}
+          />
         </div>
 
         <div>
@@ -156,34 +256,47 @@ export function GoalModal({
           <div className="mb-1.5 flex items-center justify-between">
             <span className="label mb-0">Progresso</span>
             <span className="text-sm font-medium text-zinc-200">
-              {status === "done" ? 100 : progress}%
+              {previewProgress}%
             </span>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={status === "done" ? 100 : progress}
-            disabled={status === "done"}
-            onChange={(e) => setProgress(Number(e.target.value))}
-            className="w-full accent-accent disabled:opacity-50"
-          />
-          {status === "done" && (
-            <p className="mt-1 text-[11px] text-zinc-600">
-              Concluída — progresso fixado em 100%.
-            </p>
+          {measurable || status === "done" ? (
+            <>
+              <div className="h-2 overflow-hidden rounded-full bg-white/5">
+                <div
+                  className={cn(
+                    "h-full rounded-full",
+                    status === "done" ? "bg-success" : "bg-accent",
+                  )}
+                  style={{ width: `${previewProgress}%` }}
+                />
+              </div>
+              <p className="mt-1 text-[11px] text-zinc-600">
+                {status === "done"
+                  ? "Concluída — progresso fixado em 100%."
+                  : "Calculado a partir dos valores acima."}
+              </p>
+            </>
+          ) : (
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={progress}
+              onChange={(e) => setProgress(Number(e.target.value))}
+              className="w-full accent-accent"
+            />
           )}
         </div>
 
         <div>
           <label className="label" htmlFor="g-desc">
-            Descrição / por quê
+            Descrição / notas
           </label>
           <textarea
             id="g-desc"
-            className="input min-h-24 resize-y"
-            placeholder="O que significa alcançar essa meta, próximos passos…"
+            className="input min-h-20 resize-y"
+            placeholder="Detalhes, próximos passos, critério de pronto…"
             value={description}
             onChange={(e) => setDescription(e.target.value)}
           />
