@@ -234,7 +234,7 @@ export function DailyBriefingModal({
                 </span>
               </span>
               <span className="text-zinc-400">
-                Saldo{" "}
+                Resultado{" "}
                 <span
                   className={cn(
                     "font-medium",

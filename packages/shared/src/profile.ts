@@ -21,6 +21,9 @@ export const ProfileSchema = z.object({
   assistant_name: z.string().nullable().default(null),
   assistant_tone: AssistantTone.default("calorosa"),
   assistant_instructions: z.string().nullable().default(null),
+  // Saldo em conta: base inicial e data de referência do acumulado.
+  opening_balance_cents: z.number().int().default(0),
+  opening_balance_on: z.string().date().nullable().default(null),
   created_at: z.string().datetime({ offset: true }),
   updated_at: z.string().datetime({ offset: true }),
 });
@@ -33,6 +36,8 @@ export const UpdateProfileSchema = z.object({
   assistant_name: z.string().max(40).nullable().optional(),
   assistant_tone: AssistantTone.optional(),
   assistant_instructions: z.string().max(2000).nullable().optional(),
+  opening_balance_cents: z.number().int().optional(),
+  opening_balance_on: z.string().date().nullable().optional(),
 });
 export type UpdateProfileInput = z.infer<typeof UpdateProfileSchema>;
 

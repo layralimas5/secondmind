@@ -45,6 +45,9 @@ export interface WalletFilters {
   kind: "all" | "income" | "expense";
   scope: "all" | "personal" | "business";
   category: string; // "all" ou o nome exato
+  // Situação de pagamento (só faz sentido para despesas).
+  status: "all" | "unpaid" | "paid";
+  month: string; // "" (todos) ou "YYYY-MM"
 }
 
 export function isWalletFilterActive(f: WalletFilters): boolean {
@@ -52,8 +55,18 @@ export function isWalletFilterActive(f: WalletFilters): boolean {
     f.q.trim() !== "" ||
     f.kind !== "all" ||
     f.scope !== "all" ||
-    f.category !== "all"
+    f.category !== "all" ||
+    f.status !== "all" ||
+    f.month !== ""
   );
+}
+
+/** Primeiro dia do mês seguinte a "YYYY-MM" (limite exclusivo da consulta). */
+function nextMonthStart(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return (m ?? 1) === 12
+    ? `${(y ?? 1970) + 1}-01-01`
+    : `${y}-${String((m ?? 1) + 1).padStart(2, "0")}-01`;
 }
 
 /**
@@ -73,10 +86,21 @@ export function useWalletTransactions(filters: WalletFilters) {
         .order("occurred_on", { ascending: false })
         .order("created_at", { ascending: false })
         .limit(active ? 1000 : 200);
-      if (filters.kind !== "all") query = query.eq("kind", filters.kind);
+      // "A pagar"/"Pagas" só existem para despesa: força o tipo e filtra a baixa.
+      if (filters.status === "unpaid") {
+        query = query.eq("kind", "expense").is("paid_at", null);
+      } else if (filters.status === "paid") {
+        query = query.eq("kind", "expense").not("paid_at", "is", null);
+      } else if (filters.kind !== "all") {
+        query = query.eq("kind", filters.kind);
+      }
       if (filters.scope !== "all") query = query.eq("scope", filters.scope);
       if (filters.category !== "all")
         query = query.eq("category", filters.category);
+      if (filters.month)
+        query = query
+          .gte("occurred_on", `${filters.month}-01`)
+          .lt("occurred_on", nextMonthStart(filters.month));
       const term = filters.q.trim().replace(/[,()%]/g, " ").trim();
       if (term)
         query = query.or(
@@ -90,7 +114,7 @@ export function useWalletTransactions(filters: WalletFilters) {
   });
 }
 
-/** Resumo do mês atual (receitas, despesas, saldo). */
+/** Resumo do mês atual (receitas, despesas, guardado no cofrinho, saldo). */
 export function useMonthSummary(scope?: TransactionScope) {
   return useQuery({
     queryKey: [...KEY, "summary", "month", scope ?? "all"],
@@ -99,12 +123,13 @@ export function useMonthSummary(scope?: TransactionScope) {
       const start = toDateOnly(startOfMonth(now));
       const monthEnd = toDateOnly(endOfMonth(now));
       const today = todayISO();
-      // Varre o mês inteiro (cofrinho fora) e separa o que já caiu (<= hoje) do
-      // que ainda vai vencer (> hoje), para o saldo e a previsão do mês.
+      // Varre o mês inteiro, cofrinho incluído. Receita entra pela data (já
+      // caiu); despesa só entra no saldo depois de paga (paid_at) — o que não
+      // foi pago fica em "a vencer", inclusive o já atrasado. O cofrinho não é
+      // receita nem despesa, mas o que foi guardado sai do saldo.
       let query = supabase
         .from("transactions")
-        .select("kind,amount_cents,occurred_on")
-        .eq("savings", false)
+        .select("kind,amount_cents,occurred_on,paid_at,savings")
         .gte("occurred_on", start)
         .lte("occurred_on", monthEnd);
       if (scope) query = query.eq("scope", scope);
@@ -114,16 +139,22 @@ export function useMonthSummary(scope?: TransactionScope) {
       let income = 0;
       let expense = 0;
       let upcomingExpense = 0;
+      let saved = 0;
       for (const t of data as Pick<
         Transaction,
-        "kind" | "amount_cents" | "occurred_on"
+        "kind" | "amount_cents" | "occurred_on" | "paid_at" | "savings"
       >[]) {
-        const realized = t.occurred_on <= today;
-        if (t.kind === "income") {
-          if (realized) income += t.amount_cents;
+        if (t.savings) {
+          // Sinal invertido: income = depósito (guarda), expense = retirada.
+          if (t.occurred_on <= today) {
+            saved += t.kind === "income" ? t.amount_cents : -t.amount_cents;
+          }
+        } else if (t.kind === "income") {
+          if (t.occurred_on <= today) income += t.amount_cents;
+        } else if (t.paid_at) {
+          expense += t.amount_cents;
         } else {
-          if (realized) expense += t.amount_cents;
-          else upcomingExpense += t.amount_cents;
+          upcomingExpense += t.amount_cents;
         }
       }
       return {
@@ -131,11 +162,31 @@ export function useMonthSummary(scope?: TransactionScope) {
         period_end: monthEnd,
         income_cents: income,
         expense_cents: expense,
-        balance_cents: income - expense,
+        saved_cents: saved,
+        balance_cents: income - expense - saved,
         upcoming_expense_cents: upcomingExpense,
       };
     },
     // "hoje" muda com o tempo: recalcula sozinho para incluir agendados vencidos.
+    refetchInterval: 5 * 60_000,
+  });
+}
+
+/**
+ * Saldo em conta (acumulado real): saldo inicial + receitas recebidas −
+ * despesas pagas − guardado no cofrinho, de todo o histórico. Agregado no
+ * servidor via RPC. A chave fica sob ["transactions"] para refazer sozinho
+ * quando um lançamento muda; ao alterar o saldo inicial, invalide-a
+ * explicitamente.
+ */
+export function useAccountBalance() {
+  return useQuery({
+    queryKey: [...KEY, "account-balance"],
+    queryFn: async (): Promise<number> => {
+      const { data, error } = await supabase.rpc("account_balance");
+      if (error) throw error;
+      return (data as number | null) ?? 0;
+    },
     refetchInterval: 5 * 60_000,
   });
 }
@@ -233,6 +284,62 @@ export function useUpdateTransaction() {
       const { data, error } = await supabase
         .from("transactions")
         .update(patch)
+        .eq("id", id)
+        .select()
+        .single();
+      if (error) throw error;
+      return data as Transaction;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+/**
+ * Aplica um patch a TODA a recorrência (mesmo recurrence_group). Os campos que
+ * são próprios de cada ocorrência — data (`occurred_on`) e baixa (`paid_at`) —
+ * nunca são propagados, para não sobrescrever vencimentos e pagamentos.
+ */
+export function useUpdateTransactionSeries() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      group,
+      patch,
+    }: {
+      group: string;
+      patch: UpdateTransactionInput;
+    }): Promise<void> => {
+      const { occurred_on: _o, paid_at: _p, ...shared } = patch;
+      const { error } = await supabase
+        .from("transactions")
+        .update(shared)
+        .eq("recurrence_group", group);
+      if (error) throw error;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: KEY }),
+  });
+}
+
+/**
+ * Dá baixa numa despesa (marca como paga) ou desfaz. Só ao pagar é que ela
+ * passa a abater do saldo do mês. `paidAt` opcional permite registrar a data
+ * real do pagamento; por padrão usa o instante atual.
+ */
+export function useSetTransactionPaid() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async ({
+      id,
+      paid,
+      paidAt,
+    }: {
+      id: string;
+      paid: boolean;
+      paidAt?: string;
+    }): Promise<Transaction> => {
+      const { data, error } = await supabase
+        .from("transactions")
+        .update({ paid_at: paid ? (paidAt ?? new Date().toISOString()) : null })
         .eq("id", id)
         .select()
         .single();

@@ -1,6 +1,25 @@
 import { env } from "./env";
 import { supabase } from "./supabase";
 
+/**
+ * fetch com uma nova tentativa em falha de transporte ("Failed to fetch").
+ * Esse erro (TypeError) costuma ser um socket keep-alive já expirado pelo
+ * servidor sendo reusado — a requisição nem chega ao backend. Refazer pega
+ * uma conexão nova. Não repete em erros de resposta HTTP (4xx/5xx), que são
+ * intencionais e viriam com corpo.
+ */
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+): Promise<Response> {
+  try {
+    return await fetch(url, init);
+  } catch (err) {
+    if (err instanceof TypeError) return fetch(url, init);
+    throw err;
+  }
+}
+
 /** Fetch para a API Node, anexando o JWT do Supabase automaticamente. */
 export async function apiFetch<T>(
   path: string,
@@ -18,7 +37,10 @@ export async function apiFetch<T>(
     headers.set("Authorization", `Bearer ${session.access_token}`);
   }
 
-  const res = await fetch(`${env.VITE_API_URL}${path}`, { ...init, headers });
+  const res = await fetchWithRetry(`${env.VITE_API_URL}${path}`, {
+    ...init,
+    headers,
+  });
 
   if (!res.ok) {
     let message = `Erro ${res.status}`;

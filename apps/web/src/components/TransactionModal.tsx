@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { PiggyBank, Repeat, Trash2 } from "lucide-react";
+import { Check, PiggyBank, Repeat, Trash2 } from "lucide-react";
 import {
   EXPENSE_CATEGORIES,
   INCOME_CATEGORIES,
@@ -14,6 +14,7 @@ import { Modal } from "./Modal";
 import {
   useCreateTransaction,
   useUpdateTransaction,
+  useUpdateTransactionSeries,
   useDeleteTransaction,
   useDeleteTransactionSeries,
 } from "@/hooks/useFinance";
@@ -31,6 +32,7 @@ export function TransactionModal({
 }) {
   const create = useCreateTransaction();
   const update = useUpdateTransaction();
+  const updateSeries = useUpdateTransactionSeries();
   const del = useDeleteTransaction();
   const delSeries = useDeleteTransactionSeries();
   const editing = Boolean(initial);
@@ -44,14 +46,18 @@ export function TransactionModal({
   const [description, setDescription] = useState("");
   const [notes, setNotes] = useState("");
   const [savings, setSavings] = useState(false);
+  const [paid, setPaid] = useState(false);
   const [recurrence, setRecurrence] = useState<TransactionRecurrence>("none");
   const [recurrenceUntil, setRecurrenceUntil] = useState("");
+  // Ao editar uma ocorrência de recorrência: aplicar só nela ou em toda a série.
+  const [editScope, setEditScope] = useState<"one" | "series">("one");
   const [error, setError] = useState<string | null>(null);
 
   // Sincroniza o form ao abrir (novo ou edição).
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setEditScope("one");
     if (initial) {
       setKind(initial.kind);
       setAmount((initial.amount_cents / 100).toString().replace(".", ","));
@@ -61,6 +67,7 @@ export function TransactionModal({
       setDescription(initial.description ?? "");
       setNotes(initial.notes ?? "");
       setSavings(initial.savings ?? false);
+      setPaid(Boolean(initial.paid_at));
       setRecurrence(initial.recurrence ?? "none");
       setRecurrenceUntil(initial.recurrence_until ?? "");
     } else {
@@ -72,6 +79,7 @@ export function TransactionModal({
       setDescription("");
       setNotes("");
       setSavings(false);
+      setPaid(false);
       setRecurrence("none");
       setRecurrenceUntil("");
     }
@@ -87,10 +95,17 @@ export function TransactionModal({
       setError("Informe um valor válido.");
       return;
     }
+    // "Pago" só faz sentido para despesa comum (não cofrinho). Ao editar,
+    // preserva o instante original do pagamento em vez de sobrescrever.
+    const isPlainExpense = kind === "expense" && !savings;
+    const paidAt = isPlainExpense && paid
+      ? (initial?.paid_at ?? new Date().toISOString())
+      : null;
     const payload = {
       kind,
       amount_cents: cents,
       occurred_on: date,
+      paid_at: paidAt,
       category: category.trim() || null,
       method: (method || null) as FinanceMethod | null,
       description: description.trim() || null,
@@ -99,8 +114,16 @@ export function TransactionModal({
     };
     try {
       if (initial) {
-        // Edição altera só este lançamento (não regenera a série).
-        await update.mutateAsync({ id: initial.id, patch: payload });
+        if (isRecurring && editScope === "series" && initial.recurrence_group) {
+          // Propaga os campos comuns a toda a série (data e baixa ficam de fora).
+          await updateSeries.mutateAsync({
+            group: initial.recurrence_group,
+            patch: payload,
+          });
+        } else {
+          // Altera só este lançamento (não regenera a série).
+          await update.mutateAsync({ id: initial.id, patch: payload });
+        }
       } else {
         await create.mutateAsync({
           ...payload,
@@ -150,7 +173,8 @@ export function TransactionModal({
     }
   }
 
-  const pending = create.isPending || update.isPending;
+  const pending =
+    create.isPending || update.isPending || updateSeries.isPending;
   const deleting = del.isPending || delSeries.isPending;
 
   return (
@@ -209,8 +233,33 @@ export function TransactionModal({
           />
           <PiggyBank size={16} className={savings ? "text-accent" : ""} />
           <span className="flex-1">Guardar no Cofrinho</span>
-          <span className="text-[11px] text-zinc-500">não entra no saldo</span>
+          <span className="text-[11px] text-zinc-500">sai do saldo</span>
         </label>
+
+        {/* Baixa: despesa comum só abate do saldo depois de paga. Numa nova
+            recorrência não aparece — cada ocorrência é quitada individualmente. */}
+        {kind === "expense" && !savings && (editing || recurrence === "none") && (
+          <label
+            className={cn(
+              "flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2.5 text-sm transition-colors",
+              paid
+                ? "border-success/40 bg-success/10 text-white"
+                : "border-white/10 text-zinc-400 hover:bg-white/5",
+            )}
+          >
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-success"
+              checked={paid}
+              onChange={(e) => setPaid(e.target.checked)}
+            />
+            <Check size={16} className={paid ? "text-success" : ""} />
+            <span className="flex-1">Já paguei esta despesa</span>
+            <span className="text-[11px] text-zinc-500">
+              {paid ? "abate do saldo" : "fica a vencer"}
+            </span>
+          </label>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
@@ -321,11 +370,41 @@ export function TransactionModal({
             )}
           </div>
         ) : isRecurring ? (
-          <p className="flex items-center gap-1.5 text-[11px] text-zinc-500">
-            <Repeat size={12} /> Parte de uma recorrência{" "}
-            {RECURRENCE_LABELS[initial!.recurrence].toLowerCase()} — editar aqui
-            altera só este lançamento.
-          </p>
+          <div className="rounded-xl border border-white/5 bg-white/[0.02] p-3">
+            <div className="mb-2 flex items-center gap-1.5 text-xs font-medium text-zinc-400">
+              <Repeat size={14} /> Recorrência{" "}
+              {RECURRENCE_LABELS[initial!.recurrence].toLowerCase()} — aplicar
+              alteração em:
+            </div>
+            <div className="flex rounded-lg border border-white/10 p-0.5 text-xs">
+              {(
+                [
+                  ["one", "Somente este"],
+                  ["series", "Toda a recorrência"],
+                ] as const
+              ).map(([v, label]) => (
+                <button
+                  key={v}
+                  type="button"
+                  onClick={() => setEditScope(v)}
+                  className={cn(
+                    "flex-1 rounded-md px-2.5 py-1.5 transition-colors",
+                    editScope === v
+                      ? "bg-white/10 text-white"
+                      : "text-zinc-400 hover:text-zinc-200",
+                  )}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            {editScope === "series" && (
+              <p className="mt-2 text-[11px] text-zinc-600">
+                Vale para todas as ocorrências desta série. A data de vencimento
+                e a baixa (pago) de cada uma são mantidas.
+              </p>
+            )}
+          </div>
         ) : null}
 
         <div>

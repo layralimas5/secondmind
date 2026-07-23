@@ -3,6 +3,7 @@ import {
   addDays,
   eachDayOfInterval,
   endOfMonth,
+  endOfWeek,
   format,
   isSameDay,
   isToday,
@@ -11,7 +12,11 @@ import {
 import { ptBR } from "date-fns/locale";
 import type { CalendarEvent, Task, Transaction } from "@secondmind/shared";
 import { useTasks } from "./useTasks";
-import { useTransactions, useMonthSummary } from "./useFinance";
+import {
+  useTransactions,
+  useMonthSummary,
+  useAccountBalance,
+} from "./useFinance";
 import { useUpcomingEvents } from "./useEvents";
 
 export interface DaySeriesPoint {
@@ -25,7 +30,8 @@ export interface DashboardData {
   // KPIs
   incomeCents: number;
   expenseCents: number;
-  balanceCents: number;
+  balanceCents: number; // resultado do mês (receitas − despesas)
+  accountBalanceCents: number; // saldo real da conta (acumulado)
   tasksTotal: number;
   tasksDone: number;
   tasksPct: number; // 0..100
@@ -33,6 +39,7 @@ export interface DashboardData {
   series: DaySeriesPoint[];
   pendingTasks: Task[];
   todaysTasks: Task[];
+  weekTasks: Task[]; // pendentes com prazo no resto da semana (após hoje)
   overdueTasks: Task[];
   todaysEvents: CalendarEvent[];
   eventsToday: number;
@@ -52,7 +59,7 @@ function buildSeries(txs: Transaction[], days = 14): DaySeriesPoint[] {
       const tDate = new Date(`${t.occurred_on}T00:00:00`);
       if (isSameDay(tDate, day)) {
         if (t.kind === "income") income += t.amount_cents;
-        else expense += t.amount_cents;
+        else if (t.paid_at) expense += t.amount_cents; // só despesa paga conta
       }
     }
     return {
@@ -67,6 +74,7 @@ export function useDashboard(): DashboardData {
   const tasks = useTasks();
   const txs = useTransactions(500);
   const summary = useMonthSummary();
+  const accountBalance = useAccountBalance();
   const events = useUpcomingEvents(14);
 
   return useMemo(() => {
@@ -93,6 +101,20 @@ export function useDashboard(): DashboardData {
         format(new Date(t.due_date), "yyyy-MM-dd") < todayStr,
     );
 
+    // Tarefas da SEMANA: pendentes com prazo depois de hoje até o fim da
+    // semana corrente (domingo). Não repetem as "de hoje".
+    const endOfWeekStr = format(
+      endOfWeek(new Date(), { weekStartsOn: 1 }),
+      "yyyy-MM-dd",
+    );
+    const weekTasks = taskList
+      .filter((t) => {
+        if (t.status === "done" || t.due_date == null) return false;
+        const due = format(new Date(t.due_date), "yyyy-MM-dd");
+        return due > todayStr && due <= endOfWeekStr;
+      })
+      .sort((a, b) => (a.due_date! < b.due_date! ? -1 : 1));
+
     // Recebimentos (RECEITAS) agendados do MÊS atual: entre amanhã e o fim do
     // mês corrente. Os de meses seguintes ficam só no Financeiro.
     const endOfMonthStr = format(endOfMonth(new Date()), "yyyy-MM-dd");
@@ -107,14 +129,15 @@ export function useDashboard(): DashboardData {
       .sort((a, b) => a.occurred_on.localeCompare(b.occurred_on))
       .slice(0, 6);
 
-    // Vencimentos (DESPESAS) da SEMANA: de hoje até 7 dias à frente.
+    // Vencimentos (DESPESAS) a pagar: tudo que ainda não foi quitado e vence
+    // até 7 dias à frente — inclui as já vencidas (atrasadas) que seguem abertas.
     const weekAheadStr = format(addDays(new Date(), 7), "yyyy-MM-dd");
     const upcomingExpenses = (txs.data ?? [])
       .filter(
         (t) =>
           !t.savings &&
           t.kind === "expense" &&
-          t.occurred_on >= todayStr &&
+          !t.paid_at &&
           t.occurred_on <= weekAheadStr,
       )
       .sort((a, b) => a.occurred_on.localeCompare(b.occurred_on))
@@ -129,12 +152,14 @@ export function useDashboard(): DashboardData {
       incomeCents: summary.data?.income_cents ?? 0,
       expenseCents: summary.data?.expense_cents ?? 0,
       balanceCents: summary.data?.balance_cents ?? 0,
+      accountBalanceCents: accountBalance.data ?? 0,
       tasksTotal,
       tasksDone,
       tasksPct,
       series: buildSeries((txs.data ?? []).filter((t) => !t.savings)),
       pendingTasks: taskList.filter((t) => t.status !== "done"),
       todaysTasks,
+      weekTasks,
       overdueTasks,
       todaysEvents,
       eventsToday: todaysEvents.length,
@@ -148,6 +173,7 @@ export function useDashboard(): DashboardData {
     txs.isLoading,
     summary.data,
     summary.isLoading,
+    accountBalance.data,
     events.data,
     events.isLoading,
   ]);

@@ -58,7 +58,7 @@ export async function buildOverview(userId: string): Promise<string> {
       .limit(30),
     supabaseAdmin
       .from("transactions")
-      .select("kind,amount_cents,occurred_on,description,scope")
+      .select("kind,amount_cents,occurred_on,description,scope,paid_at,savings")
       .eq("user_id", userId)
       .gte("occurred_on", monthStart)
       .order("occurred_on", { ascending: true })
@@ -86,17 +86,36 @@ export async function buildOverview(userId: string): Promise<string> {
   const txs = txRes.data ?? [];
   let income = 0;
   let expense = 0;
+  let toPay = 0;
+  let saved = 0;
   for (const t of txs) {
-    if (t.occurred_on > today) continue; // futuros não contam no saldo
-    if (t.kind === "income") income += t.amount_cents;
-    else expense += t.amount_cents;
+    if (t.savings) {
+      // Cofrinho: não é receita nem despesa — é dinheiro que muda de bolso e
+      // sai do saldo. Sinal invertido: income = depósito, expense = retirada.
+      if (t.occurred_on <= today) {
+        saved += t.kind === "income" ? t.amount_cents : -t.amount_cents;
+      }
+    } else if (t.kind === "income") {
+      if (t.occurred_on <= today) income += t.amount_cents; // recebida
+    } else if (t.paid_at) {
+      expense += t.amount_cents; // despesa só conta depois de paga
+    } else {
+      toPay += t.amount_cents; // a pagar (vencida ou a vencer)
+    }
   }
+  // Pendências: despesas ainda não pagas e receitas futuras a receber.
   const upcoming = txs
-    .filter((t) => t.occurred_on > today)
+    .filter((t) =>
+      t.savings
+        ? false
+        : t.kind === "expense"
+          ? !t.paid_at
+          : t.occurred_on > today,
+    )
     .slice(0, 8)
     .map(
       (t) =>
-        `${t.occurred_on}: ${t.kind === "income" ? "+" : "-"}${brl(t.amount_cents)} ${t.description ?? ""}`.trim(),
+        `${t.occurred_on}: ${t.kind === "income" ? "+" : "-"}${brl(t.amount_cents)} ${t.description ?? ""}${t.kind === "expense" ? " (a pagar)" : ""}`.trim(),
     );
 
   const clients = clientsRes.data ?? [];
@@ -134,7 +153,8 @@ export async function buildOverview(userId: string): Promise<string> {
     );
   }
   lines.push(
-    `Financeiro do mês (até hoje): receitas ${brl(income)}, despesas ${brl(expense)}, saldo ${brl(income - expense)}.`,
+    `Financeiro do mês: receitas ${brl(income)}, despesas pagas ${brl(expense)}, guardado no cofrinho ${brl(saved)}, saldo ${brl(income - expense - saved)}, a pagar ${brl(toPay)}.` +
+      " O que foi guardado no cofrinho já saiu do saldo (não é despesa, é dinheiro reservado).",
   );
   if (upcoming.length > 0) {
     lines.push("Lançamentos agendados (futuros):\n" + upcoming.join("\n"));

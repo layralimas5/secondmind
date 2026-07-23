@@ -1,15 +1,19 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   CalendarClock,
+  Check,
   Eye,
   EyeOff,
   Filter,
+  Landmark,
+  Pencil,
   PiggyBank,
   Plus,
   Repeat,
   Search,
   TrendingDown,
   TrendingUp,
+  Undo2,
   Wallet,
   PieChart,
   X,
@@ -32,8 +36,12 @@ import {
   useWalletTransactions,
   useMonthSummary,
   useSavingsTotal,
+  useAccountBalance,
+  useSetTransactionPaid,
   isWalletFilterActive,
 } from "@/hooks/useFinance";
+import { useProfile } from "@/hooks/useProfile";
+import { OpeningBalanceModal } from "@/components/OpeningBalanceModal";
 import { formatCurrency, formatDateBR, todayISO } from "@/lib/format";
 import { cn } from "@/lib/cn";
 
@@ -64,13 +72,21 @@ function TxRow({
   t,
   today,
   onEdit,
+  onTogglePaid,
+  togglingPaid,
   trailing,
 }: {
   t: Transaction;
   today: string;
   onEdit: () => void;
+  onTogglePaid?: (paid: boolean) => void;
+  togglingPaid?: boolean;
   trailing?: React.ReactNode;
 }) {
+  // "Dar baixa" só vale para despesa comum (cofrinho é movimentação à parte).
+  const isExpense = t.kind === "expense" && !t.savings;
+  const unpaid = isExpense && !t.paid_at;
+  const overdue = unpaid && t.occurred_on < today;
   return (
     <li className="group flex items-center gap-3 py-2.5">
       <button
@@ -98,9 +114,24 @@ function TxRow({
           </p>
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-zinc-500">
             <span>{formatDateBR(t.occurred_on)}</span>
-            {t.occurred_on > today && (
+            {t.kind === "income" && t.occurred_on > today && (
               <span className="rounded bg-warning/15 px-1.5 py-0.5 text-warning">
                 agendado
+              </span>
+            )}
+            {overdue && (
+              <span className="rounded bg-danger/15 px-1.5 py-0.5 text-danger">
+                vencida
+              </span>
+            )}
+            {unpaid && !overdue && (
+              <span className="rounded bg-warning/15 px-1.5 py-0.5 text-warning">
+                a vencer
+              </span>
+            )}
+            {isExpense && t.paid_at && (
+              <span className="flex items-center gap-0.5 rounded bg-success/15 px-1.5 py-0.5 text-success">
+                <Check size={10} /> paga
               </span>
             )}
             {t.recurrence !== "none" && (
@@ -124,12 +155,40 @@ function TxRow({
       </button>
       <p
         className={`shrink-0 text-sm font-semibold tabular-nums ${
-          t.kind === "income" ? "text-success" : "text-danger"
+          t.kind === "income"
+            ? "text-success"
+            : unpaid
+              ? "text-zinc-500"
+              : "text-danger"
         }`}
       >
         {t.kind === "income" ? "+" : "−"}
         {formatCurrency(t.amount_cents, t.currency)}
       </p>
+      {isExpense && onTogglePaid ? (
+        unpaid ? (
+          <button
+            onClick={() => onTogglePaid(true)}
+            disabled={togglingPaid}
+            title="Confirmar pagamento — passa a abater do saldo"
+            className="shrink-0 rounded-lg border border-success/30 bg-success/10 px-2 py-1 text-[11px] font-medium text-success transition hover:bg-success/20 disabled:opacity-50"
+          >
+            <span className="flex items-center gap-1">
+              <Check size={13} /> Dar baixa
+            </span>
+          </button>
+        ) : (
+          <button
+            onClick={() => onTogglePaid(false)}
+            disabled={togglingPaid}
+            aria-label="Desfazer pagamento"
+            title="Desfazer baixa — volta a ficar a vencer"
+            className="shrink-0 rounded-lg p-1.5 text-zinc-600 opacity-0 transition hover:text-zinc-200 group-hover:opacity-100"
+          >
+            <Undo2 size={15} />
+          </button>
+        )
+      ) : null}
       {trailing}
     </li>
   );
@@ -140,8 +199,12 @@ export function FinancePage() {
   const { data: txs = [] } = useTransactions(200);
   const summary = useMonthSummary();
   const savingsTotal = useSavingsTotal();
+  const accountBalance = useAccountBalance();
+  const { data: profile } = useProfile();
+  const setPaid = useSetTransactionPaid();
 
   const [modalOpen, setModalOpen] = useState(false);
+  const [obModalOpen, setObModalOpen] = useState(false);
   const [editing, setEditing] = useState<Transaction | null>(null);
   const [hidden, setHidden] = useState<Set<string>>(() => loadHidden());
 
@@ -150,6 +213,8 @@ export function FinancePage() {
   const [kindF, setKindF] = useState<"all" | "income" | "expense">("all");
   const [scopeF, setScopeF] = useState<"all" | "personal" | "business">("all");
   const [catF, setCatF] = useState("all");
+  const [statusF, setStatusF] = useState<"all" | "unpaid" | "paid">("all");
+  const [monthF, setMonthF] = useState(""); // "" = todos os meses
 
   function persistHidden(next: Set<string>) {
     setHidden(next);
@@ -174,6 +239,9 @@ export function FinancePage() {
 
   const today = todayISO();
 
+  // Guardado no mês (depósitos − retiradas): sai do saldo, não é despesa.
+  const savedThisMonth = summary.data?.saved_cents ?? 0;
+
   // Cofrinho (poupança) e categorias vêm do conjunto recente carregado.
   const savingsTxs = txs.filter((t) => t.savings);
   const categories = Array.from(
@@ -187,7 +255,14 @@ export function FinancePage() {
 
   // Lista da carteira: filtrada no banco (cobre todo o histórico).
   const debouncedQ = useDebounced(q, 300);
-  const filters = { q: debouncedQ, kind: kindF, scope: scopeF, category: catF };
+  const filters = {
+    q: debouncedQ,
+    kind: kindF,
+    scope: scopeF,
+    category: catF,
+    status: statusF,
+    month: monthF,
+  };
   const walletQuery = useWalletTransactions(filters);
   const listTxs = walletQuery.data ?? [];
   const filterActive = isWalletFilterActive({
@@ -195,6 +270,8 @@ export function FinancePage() {
     kind: kindF,
     scope: scopeF,
     category: catF,
+    status: statusF,
+    month: monthF,
   });
 
   // Ocultar é só visual: some da tela, sem apagar do sistema.
@@ -206,6 +283,8 @@ export function FinancePage() {
     setKindF("all");
     setScopeF("all");
     setCatF("all");
+    setStatusF("all");
+    setMonthF("");
   }
   function hideOne(id: string) {
     persistHidden(new Set(hidden).add(id));
@@ -216,7 +295,7 @@ export function FinancePage() {
     persistHidden(next);
   }
 
-  // Gastos do mês agrupados por categoria (só até hoje; futuros não contam).
+  // Gastos do mês agrupados por categoria (só despesas pagas; a vencer não conta).
   const byCategory = useMemo(() => {
     const now = new Date();
     const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
@@ -225,7 +304,7 @@ export function FinancePage() {
       if (t.savings) continue; // cofrinho não é gasto do mês
       if (t.kind !== "expense") continue;
       if (!t.occurred_on.startsWith(ym)) continue;
-      if (t.occurred_on > today) continue;
+      if (!t.paid_at) continue; // só entra depois de paga
       const key = t.category?.trim() || "Sem categoria";
       map.set(key, (map.get(key) ?? 0) + t.amount_cents);
     }
@@ -248,6 +327,63 @@ export function FinancePage() {
         }
       />
 
+      {/* Saldo em conta: acumulado real (todo o histórico), destacado. */}
+      <div className="card flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-4">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-accent/10 text-accent">
+            <Landmark size={22} />
+          </span>
+          <div>
+            <p className="text-xs text-zinc-500">Saldo em conta</p>
+            {accountBalance.isError ? (
+              <>
+                <p className="text-2xl font-semibold tabular-nums text-danger">
+                  —
+                </p>
+                <p className="mt-0.5 max-w-md text-[11px] text-danger/80">
+                  Não consegui calcular. Rode a migração{" "}
+                  <code>0025_account_balance.sql</code> no Supabase (SQL Editor)
+                  e recarregue.
+                </p>
+              </>
+            ) : (
+              <>
+                <p
+                  className={`text-2xl font-semibold tabular-nums ${
+                    (accountBalance.data ?? 0) >= 0 ? "text-white" : "text-danger"
+                  }`}
+                >
+                  {formatCurrency(accountBalance.data ?? 0)}
+                </p>
+                <p className="mt-0.5 text-[11px] text-zinc-600">
+                  Saldo inicial{" "}
+                  {formatCurrency(profile?.opening_balance_cents ?? 0)}
+                  {profile?.opening_balance_on
+                    ? ` desde ${formatDateBR(profile.opening_balance_on)}`
+                    : ""}{" "}
+                  + recebido − pago − guardado no cofrinho.
+                </p>
+                <p className="mt-1 text-[11px] text-zinc-500">
+                  Com o cofrinho, seu patrimônio é{" "}
+                  <span className="font-medium text-zinc-300">
+                    {formatCurrency(
+                      (accountBalance.data ?? 0) + (savingsTotal.data ?? 0),
+                    )}
+                  </span>
+                  .
+                </p>
+              </>
+            )}
+          </div>
+        </div>
+        <button
+          onClick={() => setObModalOpen(true)}
+          className="btn-ghost self-start sm:self-auto"
+        >
+          <Pencil size={14} /> Ajustar saldo inicial
+        </button>
+      </div>
+
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <StatCard
           label="Receitas (mês)"
@@ -267,15 +403,27 @@ export function FinancePage() {
           icon={<CalendarClock size={18} />}
         />
         <StatCard
-          label="Saldo (mês)"
+          label="Resultado (mês)"
           value={formatCurrency(summary.data?.balance_cents ?? 0)}
           tone={(summary.data?.balance_cents ?? 0) >= 0 ? "success" : "danger"}
           icon={<Wallet size={18} />}
+          hint={
+            savedThisMonth > 0
+              ? `já sem ${formatCurrency(savedThisMonth)} guardados`
+              : undefined
+          }
         />
         <StatCard
           label="Cofrinho"
           value={formatCurrency(savingsTotal.data ?? 0)}
           icon={<PiggyBank size={18} />}
+          hint={
+            savedThisMonth !== 0
+              ? `${savedThisMonth > 0 ? "+" : "−"}${formatCurrency(
+                  Math.abs(savedThisMonth),
+                )} neste mês`
+              : undefined
+          }
         />
       </div>
 
@@ -353,7 +501,11 @@ export function FinancePage() {
                         <button
                           key={v}
                           type="button"
-                          onClick={() => setKindF(v)}
+                          onClick={() => {
+                            setKindF(v);
+                            // Receita não tem "a pagar": zera a situação.
+                            if (v === "income") setStatusF("all");
+                          }}
                           className={cn(
                             "rounded-md px-2.5 py-1 transition-colors",
                             kindF === v
@@ -365,6 +517,37 @@ export function FinancePage() {
                         </button>
                       ))}
                     </div>
+                    <select
+                      aria-label="Situação de pagamento"
+                      className="input !w-auto !py-1.5 text-xs"
+                      value={statusF}
+                      onChange={(e) => {
+                        const v = e.target.value as "all" | "unpaid" | "paid";
+                        setStatusF(v);
+                        // Situação só vale para despesa: alinha o tipo.
+                        if (v !== "all") setKindF("expense");
+                      }}
+                    >
+                      <option value="all">Todas as situações</option>
+                      <option value="unpaid">A pagar</option>
+                      <option value="paid">Pagas</option>
+                    </select>
+                    <input
+                      type="month"
+                      aria-label="Filtrar por mês"
+                      className="input !w-auto !py-1.5 text-xs"
+                      value={monthF}
+                      onChange={(e) => setMonthF(e.target.value)}
+                    />
+                    {monthF && (
+                      <button
+                        type="button"
+                        onClick={() => setMonthF("")}
+                        className="text-[11px] text-zinc-500 transition hover:text-zinc-200"
+                      >
+                        Mês: todos
+                      </button>
+                    )}
                     <select
                       aria-label="Escopo"
                       className="input !w-auto !py-1.5 text-xs"
@@ -440,6 +623,12 @@ export function FinancePage() {
                         t={t}
                         today={today}
                         onEdit={() => openEdit(t)}
+                        onTogglePaid={(paid) =>
+                          setPaid.mutate({ id: t.id, paid })
+                        }
+                        togglingPaid={
+                          setPaid.isPending && setPaid.variables?.id === t.id
+                        }
                         trailing={
                           <button
                             onClick={() => hideOne(t.id)}
@@ -515,7 +704,7 @@ export function FinancePage() {
               <EmptyState
                 icon={<PiggyBank size={24} />}
                 title="Cofrinho vazio"
-                hint="No 'Novo lançamento', marque 'Guardar no Cofrinho' para separar dinheiro sem mexer no saldo."
+                hint="No 'Novo lançamento', marque 'Guardar no Cofrinho'. O valor sai do saldo e passa a contar aqui."
               />
             ) : (
               <ul className="divide-y divide-white/5">
@@ -537,6 +726,11 @@ export function FinancePage() {
         open={modalOpen}
         onClose={() => setModalOpen(false)}
         initial={editing}
+      />
+      <OpeningBalanceModal
+        open={obModalOpen}
+        onClose={() => setObModalOpen(false)}
+        profile={profile}
       />
     </div>
   );

@@ -133,13 +133,17 @@ export const TransactionSchema = z.object({
   currency: z.string().length(3).default("BRL"),
   description: z.string().max(280).nullable().default(null),
   occurred_on: z.string().date(),
+  // Quando a despesa foi confirmada como paga. Nulo = a pagar (fora do saldo).
+  // Só se aplica a despesas; receitas seguem pela data (occurred_on).
+  paid_at: z.string().datetime({ offset: true }).nullable().default(null),
   scope: TransactionScope.default("personal"),
   client_id: z.string().uuid().nullable().default(null),
   project_id: z.string().uuid().nullable().default(null),
   category: z.string().max(60).nullable().default(null),
   method: FinanceMethod.nullable().default(null),
   notes: z.string().max(2000).nullable().default(null),
-  // Cofrinho: fora do saldo do mês, só soma no total guardado.
+  // Cofrinho ("outro bolso"): não é receita nem despesa, mas move dinheiro para
+  // fora da conta. Sinal invertido — income = depósito (guarda), expense = retirada.
   savings: z.boolean().default(false),
   recurrence: TransactionRecurrence.default("none"),
   recurrence_group: z.string().uuid().nullable().default(null),
@@ -156,6 +160,7 @@ export const CreateTransactionSchema = z.object({
   currency: z.string().length(3).optional(),
   description: z.string().max(280).nullable().optional(),
   occurred_on: z.string().date(),
+  paid_at: z.string().datetime({ offset: true }).nullable().optional(),
   scope: TransactionScope.optional(),
   client_id: z.string().uuid().nullable().optional(),
   project_id: z.string().uuid().nullable().optional(),
@@ -177,6 +182,10 @@ export const FinanceSummarySchema = z.object({
   period_end: z.string().date(),
   income_cents: z.number().int(),
   expense_cents: z.number().int(),
+  // Guardado no cofrinho no mês (depósitos − retiradas). Não é despesa —
+  // o dinheiro não foi gasto, só mudou de bolso —, mas sai do saldo.
+  saved_cents: z.number().int().default(0),
+  // Receitas − despesas pagas − guardado no cofrinho.
   balance_cents: z.number().int(),
   // Despesas do mês ainda a vencer (data futura, dentro do mês corrente).
   upcoming_expense_cents: z.number().int().default(0),

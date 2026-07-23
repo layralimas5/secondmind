@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "react-router-dom";
 import { motion } from "framer-motion";
+import { endOfWeek, format } from "date-fns";
 import {
   CalendarDays,
   CalendarClock,
@@ -15,17 +16,20 @@ import {
   Bell,
   HeartPulse,
   ListTodo,
+  Plus,
 } from "lucide-react";
-import type { Transaction } from "@secondmind/shared";
+import { isScheduledOn, type Task, type Transaction } from "@secondmind/shared";
+import { cn } from "@/lib/cn";
 import { SectionCard, EmptyState } from "@/components/ui";
 import { KpiCard, fadeItem } from "@/components/KpiCard";
 import { TaskItem } from "@/components/TaskItem";
+import { TaskModal } from "@/components/TaskModal";
 import { AreaTrend } from "@/components/charts/AreaTrend";
 import { MiniDonut } from "@/components/charts/MiniDonut";
 import { useDashboard } from "@/hooks/useDashboard";
 import { useDailyBriefing } from "@/hooks/useAssistant";
 import { DailyBriefingModal } from "@/components/DailyBriefingModal";
-import { useToggleTask } from "@/hooks/useTasks";
+import { useCreateTask, useToggleTask } from "@/hooks/useTasks";
 import {
   useRoutineItems,
   useRoutineToday,
@@ -81,14 +85,85 @@ function PaymentMiniRow({ t }: { t: Transaction }) {
   );
 }
 
+/** Adição rápida de tarefa no dashboard, com prazo "Hoje" ou "Semana". */
+function QuickAddTask() {
+  const create = useCreateTask();
+  const [title, setTitle] = useState("");
+  const [scope, setScope] = useState<"today" | "week">("today");
+
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    const t = title.trim();
+    if (!t || create.isPending) return;
+    // "Hoje" vence hoje; "Semana" vence no domingo desta semana.
+    const base =
+      scope === "today"
+        ? new Date()
+        : endOfWeek(new Date(), { weekStartsOn: 1 });
+    const dueDate = new Date(
+      `${format(base, "yyyy-MM-dd")}T12:00:00`,
+    ).toISOString();
+    create.mutate(
+      { title: t, due_date: dueDate, priority: "medium", status: "todo" },
+      { onSuccess: () => setTitle("") },
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="flex flex-wrap items-center gap-2">
+      <input
+        className="input min-w-0 flex-1 !py-1.5 text-sm"
+        placeholder={
+          scope === "today"
+            ? "Adicionar tarefa de hoje…"
+            : "Adicionar tarefa da semana…"
+        }
+        value={title}
+        onChange={(e) => setTitle(e.target.value)}
+        maxLength={280}
+      />
+      <div className="flex rounded-lg border border-white/10 p-0.5 text-[11px]">
+        {(["today", "week"] as const).map((s) => (
+          <button
+            key={s}
+            type="button"
+            onClick={() => setScope(s)}
+            className={cn(
+              "rounded-md px-2 py-1 transition-colors",
+              scope === s
+                ? "bg-white/10 text-white"
+                : "text-zinc-400 hover:text-zinc-200",
+            )}
+          >
+            {s === "today" ? "Hoje" : "Semana"}
+          </button>
+        ))}
+      </div>
+      <button
+        type="submit"
+        disabled={!title.trim() || create.isPending}
+        className="btn-primary shrink-0 !px-2.5 !py-1.5 disabled:opacity-50"
+        aria-label="Adicionar tarefa"
+      >
+        <Plus size={16} />
+      </button>
+    </form>
+  );
+}
+
 export function DashboardPage() {
   const d = useDashboard();
   const briefing = useDailyBriefing();
   const [briefingOpen, setBriefingOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
   const toggleTask = useToggleTask();
   const routineItems = useRoutineItems();
   const routineToday = useRoutineToday();
   const toggleRoutine = useToggleRoutine();
+
+  const allRoutine = routineItems.data ?? [];
+  // No lembrete do dia só entram os hábitos programados para hoje.
+  const todaysRoutine = allRoutine.filter((it) => isScheduledOn(it, new Date()));
 
   // Mostra o relatório do dia só UMA vez por dia (persiste entre sessões).
   useEffect(() => {
@@ -155,38 +230,73 @@ export function DashboardPage() {
             <div className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-zinc-500">
               <HeartPulse size={13} /> Rotina
             </div>
-            {(routineItems.data ?? []).length > 0 ? (
-              <RoutineChecklist
-                items={routineItems.data ?? []}
-                done={routineToday.data ?? new Set<string>()}
-                onToggle={(item, next) =>
-                  toggleRoutine.mutate({ itemId: item.id, done: next })
-                }
-                pending={toggleRoutine.isPending}
-              />
-            ) : (
+            {allRoutine.length === 0 ? (
               <Link
                 to="/rotina"
                 className="inline-flex items-center gap-1 text-sm text-accent hover:text-accent-soft"
               >
                 Monte sua rotina <ArrowRight size={13} />
               </Link>
+            ) : todaysRoutine.length === 0 ? (
+              <p className="py-2 text-sm text-zinc-500">
+                Nenhum hábito programado para hoje. ✨
+              </p>
+            ) : (
+              <RoutineChecklist
+                items={todaysRoutine}
+                done={routineToday.data ?? new Set<string>()}
+                onToggle={(item, next) =>
+                  toggleRoutine.mutate({ itemId: item.id, done: next })
+                }
+                pending={toggleRoutine.isPending}
+              />
             )}
           </div>
 
-          {/* Tarefas do dia */}
+          {/* Tarefas: adição rápida + hoje e esta semana */}
           <div className="md:border-l md:border-white/5 md:pl-6">
             <div className="mb-2 flex items-center gap-1.5 text-xs font-medium uppercase tracking-wide text-zinc-500">
-              <ListTodo size={13} /> Tarefas do dia
+              <ListTodo size={13} /> Tarefas
             </div>
+
+            <QuickAddTask />
+
+            <p className="mb-1 mt-4 text-[11px] font-medium uppercase tracking-wide text-zinc-600">
+              Hoje
+            </p>
             {d.todaysTasks.length === 0 ? (
-              <p className="py-2 text-sm text-zinc-500">
+              <p className="py-1 text-sm text-zinc-500">
                 Sem tarefas com prazo para hoje. 🎉
               </p>
             ) : (
               <div className="flex flex-col">
                 {d.todaysTasks.map((t) => (
-                  <TaskItem key={t.id} task={t} onToggle={toggleTask.mutate} />
+                  <TaskItem
+                    key={t.id}
+                    task={t}
+                    onToggle={toggleTask.mutate}
+                    onEdit={setEditingTask}
+                  />
+                ))}
+              </div>
+            )}
+
+            <p className="mb-1 mt-4 text-[11px] font-medium uppercase tracking-wide text-zinc-600">
+              Esta semana
+            </p>
+            {d.weekTasks.length === 0 ? (
+              <p className="py-1 text-sm text-zinc-500">
+                Nada agendado para o resto da semana.
+              </p>
+            ) : (
+              <div className="flex flex-col">
+                {d.weekTasks.map((t) => (
+                  <TaskItem
+                    key={t.id}
+                    task={t}
+                    onToggle={toggleTask.mutate}
+                    onEdit={setEditingTask}
+                  />
                 ))}
               </div>
             )}
@@ -200,12 +310,12 @@ export function DashboardPage() {
         className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
         <KpiCard
-          label="Saldo do mês"
-          value={d.balanceCents / 100}
+          label="Saldo em conta"
+          value={d.accountBalanceCents / 100}
           format={reais}
-          tone={d.balanceCents >= 0 ? "gold" : "danger"}
+          tone={d.accountBalanceCents >= 0 ? "gold" : "danger"}
           icon={<Wallet size={17} />}
-          hint="receitas − despesas"
+          hint="seu dinheiro hoje"
         />
         <KpiCard
           label="Receitas"
@@ -394,6 +504,12 @@ export function DashboardPage() {
           </SectionCard>
         </motion.div>
       </div>
+
+      <TaskModal
+        open={!!editingTask}
+        onClose={() => setEditingTask(null)}
+        initial={editingTask}
+      />
 
       <DailyBriefingModal
         open={briefingOpen}
