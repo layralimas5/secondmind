@@ -1,19 +1,30 @@
 import { useEffect, useMemo, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { Sparkles, X } from "lucide-react";
+import { isScheduledOn } from "@secondmind/shared";
 import { AssistantChat } from "./AssistantChat";
 import { useTasks } from "@/hooks/useTasks";
+import { useRoutineItems, useRoutineToday } from "@/hooks/useRoutine";
 import { todayISO } from "@/lib/format";
+
+// De hora em hora. Para testar rápido, troque por 60_000 (1 min).
+const HOUR_MS = 60 * 60_000;
+const LAST_KEY = "smos:assistant-bubble:last";
+// A bolha some sozinha depois de um tempo para não ficar no caminho.
+const BUBBLE_TTL_MS = 30_000;
 
 /**
  * Alfred flutuante: um botão no canto inferior direito, presente em todas as
- * telas, que abre o chat da assistente. Traz uma bolha proativa (uma vez por
- * sessão) e um indicador quando há tarefas atrasadas/para hoje.
+ * telas, que abre o chat da assistente. De hora em hora ele traz uma bolha
+ * proativa perguntando se já cuidou das suas coisas (tarefas) e da saúde
+ * (rotina), e se oferece para ajudar.
  */
 export function FloatingAssistant() {
   const [open, setOpen] = useState(false);
   const [bubble, setBubble] = useState<string | null>(null);
   const tasks = useTasks();
+  const routineItems = useRoutineItems();
+  const routineToday = useRoutineToday();
 
   const { overdue, todayCount } = useMemo(() => {
     const today = todayISO();
@@ -28,24 +39,91 @@ export function FloatingAssistant() {
     return { overdue, todayCount };
   }, [tasks.data]);
 
-  const hint =
-    overdue > 0
-      ? `Você tem ${overdue} tarefa(s) atrasada(s). Quer priorizar?`
-      : todayCount > 0
-        ? `${todayCount} tarefa(s) para hoje. Precisa de ajuda?`
-        : "Precisa de algo? Estou por aqui.";
+  // Rotina/saúde de hoje: quantos hábitos programados faltam concluir.
+  const { routinePending, healthExamples } = useMemo(() => {
+    const done = routineToday.data ?? new Set<string>();
+    const now = new Date();
+    const todays = (routineItems.data ?? []).filter((it) =>
+      isScheduledOn(it, now),
+    );
+    const pending = todays.filter((it) => !done.has(it.id));
+    return {
+      routinePending: pending.length,
+      healthExamples: pending.slice(0, 2).map((it) => it.title),
+    };
+  }, [routineItems.data, routineToday.data]);
 
-  const hasAlert = overdue > 0 || todayCount > 0;
+  // Mensagem carinhosa combinando saúde (rotina) + tarefas + oferta de ajuda.
+  const message = useMemo(() => {
+    const parts: string[] = [];
 
-  // Bolha proativa uma vez por sessão, quando as tarefas já carregaram.
+    if (routinePending > 0) {
+      const ex = healthExamples.join(", ");
+      parts.push(
+        `Já cuidou de você hoje? Faltam ${routinePending} hábito${
+          routinePending > 1 ? "s" : ""
+        } da sua rotina${ex ? ` (${ex})` : ""}.`,
+      );
+    } else if ((routineItems.data ?? []).length > 0) {
+      parts.push("Você já cuidou da sua rotina de hoje. 👏");
+    }
+
+    if (overdue > 0) {
+      parts.push(`Tem ${overdue} tarefa${overdue > 1 ? "s" : ""} atrasada${overdue > 1 ? "s" : ""}.`);
+    } else if (todayCount > 0) {
+      parts.push(
+        `${todayCount} tarefa${todayCount > 1 ? "s" : ""} ainda para hoje.`,
+      );
+    } else {
+      parts.push("Suas tarefas de hoje estão em dia.");
+    }
+
+    parts.push("Posso ajudar em algo?");
+    return parts.join(" ");
+  }, [routinePending, healthExamples, routineItems.data, overdue, todayCount]);
+
+  const hasAlert = overdue > 0 || todayCount > 0 || routinePending > 0;
+
+  // Relógio de hora em hora (persiste em localStorage, sobrevive a reload).
   useEffect(() => {
-    if (tasks.isLoading) return;
+    if (tasks.isLoading || routineItems.isLoading) return;
+
+    function check() {
+      const raw = localStorage.getItem(LAST_KEY);
+      const last = raw ? Number(raw) : 0;
+      const now = Date.now();
+      if (!last) {
+        // Primeira vez: agenda a próxima hora, sem interromper de cara.
+        localStorage.setItem(LAST_KEY, String(now));
+        return;
+      }
+      if (now - last >= HOUR_MS) {
+        localStorage.setItem(LAST_KEY, String(now));
+        if (!open) setBubble(message);
+      }
+    }
+
+    check();
+    const id = setInterval(check, 60_000);
+    return () => clearInterval(id);
+  }, [tasks.isLoading, routineItems.isLoading, message, open]);
+
+  // Saudação proativa uma vez por sessão, logo após carregar os dados.
+  useEffect(() => {
+    if (tasks.isLoading || routineItems.isLoading) return;
     if (sessionStorage.getItem("smos:alfred-hi")) return;
     sessionStorage.setItem("smos:alfred-hi", "1");
-    const timer = setTimeout(() => setBubble(hint), 1500);
+    const timer = setTimeout(() => setBubble(message), 1500);
     return () => clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tasks.isLoading]);
+  }, [tasks.isLoading, routineItems.isLoading]);
+
+  // Auto-dismiss da bolha para não ficar parada na tela.
+  useEffect(() => {
+    if (!bubble || open) return;
+    const timer = setTimeout(() => setBubble(null), BUBBLE_TTL_MS);
+    return () => clearTimeout(timer);
+  }, [bubble, open]);
 
   function openPanel() {
     setBubble(null);

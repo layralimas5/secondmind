@@ -1,5 +1,6 @@
 import { Check, Trash2 } from "lucide-react";
 import type { RoutineItem } from "@secondmind/shared";
+import { RoutineIcon } from "@/lib/routineIcons";
 import { cn } from "@/lib/cn";
 
 export function RoutineChecklist({
@@ -37,6 +38,11 @@ export function RoutineChecklist({
             >
               <Check size={13} />
             </button>
+            <RoutineIcon
+              name={item.icon}
+              size={14}
+              className="shrink-0 text-zinc-500"
+            />
             <span
               className={cn(
                 "flex-1 text-sm transition-colors",
